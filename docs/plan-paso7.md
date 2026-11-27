@@ -1,28 +1,29 @@
 # Plan del paso 7 — Instalador MSI del agente
 
-## A. Herramienta: WiX Toolset v4
+## A. Herramienta: WiX Toolset v5
 
 ### Versión y licencia
 
-**WiX Toolset v4** (última estable: 4.0.x, en activo desarrollo).
+**WiX Toolset 5.0.2** (última estable de la rama 5.0.x, publicada 5/10/2024).
 
-Licencia: **MS-RL** (Microsoft Reciprocal License) para los binarios del toolset y **Apache 2.0** para los nuevos módulos.
-Ambas son licencias de código abierto; la MS-RL es *file-level copyleft*, lo que significa:
-- Si modificas los fuentes de WiX, debes publicar esos cambios.
-- Tus propios archivos `.wxs`, el `.msi` generado y el producto final son **enteramente tuyos** con la licencia que quieras.
-- **Coste: cero**, sin restricciones por número de instalaciones ni por venta del producto.
+Licencia verificada en nuget.org/packages/wix/5.0.2: **MS-RL** (Microsoft Reciprocal License),
+sin mención de OSMF ni EULA de Open Source Maintenance Fee.
+WiX 6.0.0+ tiene OSMF (verificado en su página de NuGet). **No subir a v6 o superior sin pagar la OSMF.**
 
-WiX v3 (alternativa más antigua) también es gratuito, pero su instalación es manual y su CLI obsoleta. Se elige v4 porque es el estándar actual y su CLI (`wix build`) es más limpia.
+Versiones descartadas:
+- v4.0.x: sin parches desde febrero 2025.
+- v6/v7: requieren pago de OSMF para uso comercial de los binarios.
 
 ### Requisitos en el sobremesa de desarrollo
 
-| Herramienta | Dónde conseguirla |
-|---|---|
-| **.NET 8 SDK** | <https://dotnet.microsoft.com/download> |
-| **WiX v4** (global tool) | `dotnet tool install --global wix` |
-| **Go 1.22+** | ya instalado |
+| Herramienta | Versión mínima | Instalación |
+|---|---|---|
+| **.NET 8 SDK** | 8.0.x | <https://dotnet.microsoft.com/download/dotnet/8.0> |
+| **WiX CLI** | 5.0.2 (fijada) | `dotnet tool install --global wix --version 5.0.2` |
+| **WixToolset.Util.wixext** | 5.0.2 (fijada) | referenciada en el .wxs; WiX la descarga al hacer build |
+| **Go 1.22+** | ya instalado | — |
 
-Verificar: `wix --version` → debe mostrar `4.x.y`.
+Verificar: `wix --version` → debe mostrar `5.0.2`.
 
 ---
 
@@ -30,8 +31,10 @@ Verificar: `wix --version` → debe mostrar `4.x.y`.
 
 ```
 installer/
-  guaitiq-agent.wxs      Definición del paquete MSI
-  build.ps1            Script de build (compila el .exe y genera el .msi)
+  guaitiq-agent.wxs      Definición del paquete MSI (WiX v5 syntax)
+  build.ps1              Script de build (compila el .exe y genera el .msi)
+  README.md              Instrucciones de entorno y advertencia de versión
+  bin/                   Salida temporal del build (gitignored)
 web/
   public/
     agent/
@@ -40,242 +43,213 @@ web/
 
 ---
 
-## C. Decisiones (cerradas 26/11/2026)
+## C. Decisiones (cerradas)
 
-1. **`SERVER` sin valor por defecto.** El MSI siempre requiere `SERVER` como parámetro. El panel lo añade automáticamente al comando de instalación con su propia URL pública, junto al TOKEN.
-   Comando resultante: `msiexec /i guaitiq-agent.msi TOKEN=xxx SERVER=https://Guaitiq.empresa.com /qn`
+### C1. Versión del producto
+**0.1.0** para las pruebas iniciales.
 
-2. **Opción A — MSI único + comando de instalación.** Añadir un botón "Descargar instalador (MSI)" junto a "Copiar comando de instalación" en tres puntos de la UI: pestaña Tokens de alta del cliente, modal "+ Añadir equipo" y página `/pendientes`.
+### C2. Dos modos de instalación (mismo MSI)
 
-3. **Versión 0.1.0** para las pruebas iniciales.
+**Modo silencioso:**
+```powershell
+msiexec /i guaitiq-agent.msi TOKEN=<token> SERVER=https://panel.empresa.com /qn
+```
+- El valor de `SERVER` del comando sobrescribe el valor por defecto compilado en el MSI.
+- Token rechazado por el servidor → instalación falla con mensaje en el log.
+- Servidor que no responde → instalación continúa, aviso en el log; el agente reintenta el alta después.
+
+**Modo interactivo (doble clic):**
+Pantallas en orden:
+1. Bienvenida (logo de Guaitiq)
+2. Condiciones de uso y privacidad (texto con scroll, casilla "Acepto" obligatoria)
+3. Token de alta (campo token, campo servidor con valor por defecto editable, botón "Comprobar")
+   - Token válido de sede: "Token válido: cliente X · sede Y"
+   - Token válido general (organización/cliente): "Listo para asignar"
+   - Token inválido o revocado: mensaje claro, no deja avanzar
+   - Servidor no responde: mensaje claro, no deja avanzar
+4. Instalar
+5. Finalizar
+
+### C3. Nueva API: POST /v1/enroll/check
+
+Solo verifica, **no crea nada ni marca el token como usado**.
+
+**Request:**
+```json
+{ "schema_version": 1, "enrollment_token": "gq_enr_…" }
+```
+
+**Response 200:**
+```json
+{ "valid": true, "scope": "site"|"client"|"organization",
+  "client_name": "Acme SL"|null, "site_name": "Oficina Madrid"|null }
+```
+- `scope = "organization"` → token del panel principal (token general), sin cliente/sede asignado
+- `scope = "client"` → token de cliente, sin sede específica
+- `scope = "site"` → token de sede con cliente asociado
+
+**Errors:**
+- 401: token inexistente, revocado o regenerado (mensaje genérico, sin detalles)
+- 429: límite de intentos por IP, con `Retry-After` header
+
+**Cobertura de tests requerida:**
+- Token válido (scope = site, client, organization)
+- Token revocado
+- Token de otra organización
+- Límite de intentos (429)
+
+### C4. Subcomando del agente: check-token
+
+```
+guaitiq-agent.exe check-token --token gq_enr_… --server https://…
+```
+- Llama a `POST /v1/enroll/check`
+- Salida estándar: JSON con resultado
+- Código de salida 0 = válido, 1 = inválido/rechazado, 2 = servidor no responde
+- Usado por el instalador en ambos modos
+
+### C5. Evento "installed" ampliado
+
+El campo `data` del evento ya existente se amplía con:
+```json
+{
+  "install_mode":   "ui" | "silent",
+  "terms_version":  "1.0" | null
+}
+```
+- `terms_version = null` si la instalación fue silenciosa (no se mostraron T&C).
+- El instalador guarda la versión aceptada en un archivo o propiedad para que el agente la recoja.
+
+### C6. Configuración → Aplicaciones de Windows
+
+| Campo | Valor |
+|---|---|
+| Nombre | Guaitiq Agent |
+| Editor | Guaitiq |
+| Icono | `docs/marca/guaitiq-icono-app.png` → convertido a `.ico` para el MSI |
+| Enlace de soporte | A definir (marcador por ahora) |
+
+Banner de las pantallas del instalador y fondo de bienvenida derivados de `docs/marca/`.
+
+### C7. Panel: puntos donde aparece la descarga
+
+En tres lugares de la UI (implementado en la parte 6):
+- Pestaña **Tokens de alta** del cliente: "Descargar instalador (MSI)", "Copiar token", "Copiar comando"
+- Modal **"+ Añadir equipo"**: idem
+- Página **`/pendientes`**: idem (token general de la organización)
+
+La visibilidad del token más de una vez está pendiente de decisión; **no implementar todavía**.
+
+### C8. Alcance del token
+
+El token pertenece a un **cliente** o a una **sede**, nunca a un equipo individual. Sin cambios respecto al diseño del paso 6.
 
 ---
 
-## D. Descripción técnica del MSI
-
-### Propiedades y flags
+## D. Propiedades y flags del MSI
 
 ```xml
-<Property Id="TOKEN" Hidden="yes" />    <!-- oculto en logs de msiexec -->
-<Property Id="SERVER" Value="http://192.168.1.51:3000" />  <!-- ajustar en prod -->
+<Property Id="TOKEN"  Hidden="yes" />
+<Property Id="SERVER" Value="http://192.168.1.51:3000" />
 ```
 
-`Hidden="yes"` impide que el valor de TOKEN aparezca en los logs de `msiexec /l*v`. El valor se pasa a las custom actions mediante `CustomActionData`; en ese canal tampoco se registra si se marca con `HideTarget="yes"`.
+`Hidden="yes"` impide que TOKEN aparezca en los logs de `msiexec /l*v`.
+El valor se pasa a las custom actions mediante `CustomActionData` con `HideTarget="yes"`.
 
-### Directorios
+El valor de SERVER compilado por defecto (`http://192.168.1.51:3000`) debe cambiarse para producción.
+El parámetro `SERVER=…` en la línea de comando siempre tiene prioridad.
+
+---
+
+## E. Directorios
 
 ```
 C:\Program Files\Guaitiq\
   guaitiq-agent.exe          → componente principal
 C:\ProgramData\Guaitiq\      → NO creado por el MSI; lo crea el agente en enroll
-                              (así sobrevive a las desinstalaciones y conserva historial)
+                              (sobrevive a desinstalaciones y conserva historial)
 ```
 
-### Servicio de Windows
+---
 
-El MSI **no** usa los elementos WiX `<ServiceInstall>`/`<ServiceControl>` para el servicio, porque ya tenemos el código Go testeado que configura el inicio retrasado, la recuperación y el preshutdown timeout. En su lugar, usa custom actions que llaman a los subcomandos existentes del agente:
+## F. Secuencias de custom actions
 
-```
-guaitiq-agent.exe service install    → crea el servicio con toda la config
-guaitiq-agent.exe service start      → lo arranca
-guaitiq-agent.exe service stop       → lo detiene (en desinstalación)
-guaitiq-agent.exe service uninstall  → lo elimina
-```
-
-### Secuencia de instalación
+### Instalación
 
 ```
-1. InstallFiles                  → copia guaitiq-agent.exe a Program Files\Guaitiq\
-2. CA_ServiceInstall (deferred)  → guaitiq-agent.exe service install
-3. CA_Enroll        (deferred)   → guaitiq-agent.exe enroll --server [SERVER] --token [TOKEN]
-                                    (token oculto con HideTarget="yes")
-4. CA_ServiceStart  (deferred)   → guaitiq-agent.exe service start
+1. InstallFiles                  → copia guaitiq-agent.exe
+2. CA_CheckToken   (deferred)   → check-token --token [TOKEN] --server [SERVER]
+                                   (solo en modo silencioso, cuando TOKEN no es vacío)
+3. CA_ServiceInstall(deferred)  → guaitiq-agent.exe service install
+4. CA_Enroll        (deferred)  → guaitiq-agent.exe enroll --server [SERVER] --token [TOKEN] --force
+                                   (HideTarget="yes" para ocultar token en logs)
+5. CA_ServiceStart  (deferred)  → guaitiq-agent.exe service start
 ```
 
-Si el equipo ya tiene credencial (reinstalación): `enroll` sin `--force` detecta el caso y sale con código de error; el MSI necesita `--force` explícito. Para el flujo normal de reinstalación (misma versión) se pasa `--force` siempre desde la CA — el servidor reconoce el SMBIOS UUID, limpia la credencial revocada y conserva el historial.
-
-### Secuencia de desinstalación (desinstalación manual)
+### Desinstalación manual
 
 ```
 1. CA_NotifyUninstall (deferred) → guaitiq-agent.exe notify-uninstall --reason manual
 2. CA_ServiceStop     (deferred) → guaitiq-agent.exe service stop
 3. CA_ServiceUninstall(deferred) → guaitiq-agent.exe service uninstall
 4. RemoveFiles                   → borra guaitiq-agent.exe de Program Files\Guaitiq\
-   C:\ProgramData\Guaitiq\ NO se borra → el historial y config sobreviven
+   C:\ProgramData\Guaitiq\ NO se borra
 ```
 
-### Actualización (versión nueva del MSI)
-
-WiX usa `<MajorUpgrade>` para detectar que ya hay una versión anterior. La secuencia es:
+### Actualización (MajorUpgrade)
 
 ```
 1. CA_NotifyUninstall → guaitiq-agent.exe notify-uninstall --reason upgrade
-   (el agente escribe un marcador de actualización; al arrancar de nuevo lo elimina)
-2. Desinstalación de la versión antigua (incluye stop + service uninstall)
-3. Instalación de la versión nueva (steps 1–4 de arriba)
-   El marcador "upgrade" evita que el servidor genere una alerta de desinstalación.
+2. Desinstalación de la versión antigua
+3. Instalación de la versión nueva (pasos 1–5 arriba)
+   El marcador "upgrade" evita que el servidor genere alerta de desinstalación.
 ```
 
 ---
 
-## E. Instalación silenciosa (Intune / scripts)
+## G. Instalación silenciosa (Intune / scripts)
 
 ```powershell
-# Instalación silenciosa — Intune, PDQ, scripts de despliegue
 msiexec /i guaitiq-agent.msi TOKEN=<token> /qn
-
-# Con servidor explícito
-msiexec /i guaitiq-agent.msi TOKEN=<token> SERVER=https://Guaitiq.empresa.com /qn
-
-# Log de instalación (el TOKEN no aparece en el log)
+msiexec /i guaitiq-agent.msi TOKEN=<token> SERVER=https://panel.empresa.com /qn
 msiexec /i guaitiq-agent.msi TOKEN=<token> /qn /l*v C:\Temp\Guaitiq-install.log
 ```
 
-La propiedad `TOKEN` marcada como `Hidden` no aparece en ningún nivel de log de msiexec.
+La propiedad `TOKEN` marcada como `Hidden` no aparece en ningún nivel de log.
 
 ---
 
-## F. Panel: botón "Descargar agente" — opciones y recomendación
+## H. SmartScreen y ESET (sin firma de código)
 
-### Opción A — MSI único + comando de instalación (recomendada)
+### SmartScreen
 
-El panel muestra:
-1. Un enlace de descarga al MSI estático (`/agent/guaitiq-agent.msi`).
-2. El comando de instalación preconfigurado con el token del cliente (o del token general), listo para copiar.
+Sin firma Authenticode → diálogo "Windows protegió tu PC" en descarga.
 
-```
-msiexec /i guaitiq-agent.msi TOKEN=vylx_abc123def456 /qn
-```
+Para pruebas:
+1. Clic derecho sobre el MSI → Propiedades → "Desbloquear".
+2. Desactivar SmartScreen temporalmente en la VM de pruebas.
 
-**Pros:**
-- Un único binario para todos los clientes; solo se descarga y actualiza una vez.
-- El token NO queda embebido en ningún archivo descargable: el admin copia el comando y lo ejecuta.
-- Compatible directamente con Intune, Ninja, PDQ.
-- Sin código de generación dinámica en el servidor.
+Para producción: certificado Code Signing OV (~150–400 €/año). Decisión cuando se distribuya a clientes reales.
 
-**Contras:**
-- El técnico tiene que abrir un terminal para pegarlo (no es un doble-clic).
-- Si el servidor Next.js está en `localhost:3000` durante las pruebas, el comando incluye esa URL y el técnico tiene que cambiarla.
-
-### Opción B — Archivo `.cmd` con token incrustado
-
-El panel genera un archivo `.cmd` firmado con el token incluido que el técnico descarga y ejecuta con doble-clic.
-
-**Pros:** Experiencia de un clic; sin terminal.
-
-**Contras:**
-- El token queda en texto plano en el `.cmd` descargado (riesgo si el archivo se comparte o queda en Descargas).
-- Si el token se regenera, el `.cmd` descargado queda inútil.
-- Generación dinámica de archivos en el servidor (más complejidad).
-- Los antivirus (y SmartScreen) suelen ser más agresivos con `.cmd` desconocidos que con un MSI.
-
-### Opción C — MSI precompilado con token incrustado (descartada)
-
-Generar un MSI diferente por cada token es costoso en tiempo de build y almacenamiento. Descartada.
-
-**Decisión recomendada: Opción A.** La UX actual ya muestra "Copiar comando de instalación" en la sección de tokens — es el flujo natural. Solo hay que añadir el enlace de descarga del MSI junto al comando.
-
----
-
-## G. Build en el sobremesa
-
-### Archivo `installer/build.ps1`
-
-```powershell
-# 1. Compilar el agente (Windows AMD64, sin consola de debug)
-Set-Location "$PSScriptRoot\..\agent"
-$env:GOOS = "windows"; $env:GOARCH = "amd64"
-go build -o "..\installer\bin\guaitiq-agent.exe" .
-
-# 2. Generar el MSI
-Set-Location "$PSScriptRoot"
-wix build guaitiq-agent.wxs `
-    -arch x64 `
-    -out bin\guaitiq-agent.msi
-
-# 3. Copiar al panel
-Copy-Item bin\guaitiq-agent.msi ..\web\public\agent\guaitiq-agent.msi -Force
-Write-Host "✅  guaitiq-agent.msi generado y copiado a web/public/agent/"
-```
-
-Ejecutar desde PowerShell (admin no necesario para el build; sí para las pruebas de instalación):
-```powershell
-.\installer\build.ps1
-```
-
----
-
-## H. Equipo sin firmar: SmartScreen y ESET
-
-### SmartScreen (Windows Defender)
-
-Sin firma de código (Authenticode), Windows muestra:
-- En la descarga del MSI desde un navegador: diálogo "Windows protegió tu PC".
-- Al ejecutar el MSI: el instalador puede bloquearse con `Error 1603` en algunas configuraciones.
-
-**Soluciones para las pruebas:**
-1. Clic derecho sobre el MSI descargado → Propiedades → "Desbloquear" (tick de seguridad).
-2. Bajar el MSI en lugar de abrirlo desde el navegador (evita la marca de zona).
-3. En la VM de pruebas: desactivar SmartScreen temporalmente (Configuración → Windows Security → App & browser control → Reputation-based protection → "Check apps and files" → Off).
-
-**Para producción:** firmado con un certificado de Code Signing (OV, aprox. 150-400 €/año). Decisión a tomar cuando se vaya a distribuir a clientes reales.
-
-### ESET PROTECT (exclusiones)
-
-Para evitar que ESET bloquee la instalación o el agente en los equipos gestionados, configurar en ESET PROTECT Server → Políticas → Exclusiones:
+### ESET (exclusiones)
 
 | Tipo | Valor |
 |---|---|
 | Ruta | `C:\Program Files\Guaitiq\*` |
 | Ruta | `C:\ProgramData\Guaitiq\*` |
-| Archivo ejecutable | `guaitiq-agent.exe` |
-
-En la máquina de pruebas local (ESET instalado), añadir la misma exclusión en ESET Security → Configuración → Exclusiones antes de instalar.
+| Ejecutable | `guaitiq-agent.exe` |
 
 ---
 
-## I. Pruebas
+## I. Partes del paso 7
 
-### Escenario 1 — VM o segundo PC de la red
-
-El servidor corre en el sobremesa (`192.168.1.51:3000`). El agente acepta HTTP en desarrollo; basta con:
-```
-msiexec /i guaitiq-agent.msi TOKEN=<token_org> SERVER=http://192.168.1.51:3000 /qn
-```
-
-Pasos:
-1. Copiar el MSI a la VM o segundo PC (carpeta compartida, USB o desde `\\192.168.1.51\...`).
-2. Ejecutar el comando de instalación silenciosa.
-3. Verificar que el equipo aparece en `/pendientes` del panel.
-4. Asignarlo a un cliente desde el panel.
-5. Verificar métricas en `/clientes/[clientId]` a los 5 minutos.
-
-### Escenario 2 — Re-registrar el agente del sobremesa
-
-La base de datos se reinició en el paso 5a y la credencial del agente ya no es válida. El agente recibirá 401 en cada envío. Para re-registrarlo:
-
-```powershell
-# 1. Detener el servicio actual (si está corriendo)
-.\guaitiq-agent.exe service stop
-
-# 2. Re-enroll con --force (sobrescribe la credencial sin borrar el historial)
-.\guaitiq-agent.exe enroll --server http://localhost:3000 --token <token_de_la_nueva_bd> --force
-
-# 3. Arrancar el servicio
-.\guaitiq-agent.exe service start
-```
-
-Alternativamente, desinstalar con el MSI y reinstalar: el flujo de reinstalación usa `--force` automáticamente y `C:\ProgramData\Guaitiq\` se conserva (el SMBIOS UUID coincide → el servidor une el nuevo enrollment con el historial existente si se implementa reenroll en el paso 5b).
-
----
-
-## J. Partes del paso 7 (implementación)
-
-| Parte | Contenido | Notas |
+| Parte | Contenido | Lo que tú compruebas |
 |---|---|---|
-| **1** | Entorno: instalar .NET 8 SDK + WiX v4. Crear `installer/`. Compilar el agente en modo release. | Manual (tú en el sobremesa) |
-| **2** | `guaitiq-agent.wxs`: estructura base, directorios, componente del .exe, propiedades TOKEN/SERVER. Sin custom actions todavía. Build del MSI vacío como smoke test. | — |
-| **3** | Custom actions: `service install`, `enroll` (token oculto), `service start`. Prueba de instalación silenciosa en máquina virtual o segundo PC. | — |
-| **4** | Desinstalación limpia: `notify-uninstall --reason manual`, service stop/uninstall. `MajorUpgrade` para actualizaciones con `--reason upgrade`. | — |
-| **5** | Panel: botón "Descargar agente" en la ficha del cliente (pestaña Tokens) y en `/pendientes` (token general). Enlace al MSI + comando de instalación preconfigurado con el token activo. | Decisión F pendiente |
-| **6** | Pruebas end-to-end: VM/segundo PC + re-registro del agente del sobremesa. | Manual |
+| **1** | Entorno: .NET 8 SDK + `wix 5.0.2` global tool. Carpeta `installer/` con `build.ps1`, `README.md` y `.wxs` mínimo. Smoke test: `wix build` genera un MSI de 1 KB. | `wix --version` → `5.0.2`; `wix build` sin errores; el `.msi` aparece en `installer/bin/`. |
+| **2** | `.wxs` completo en modo silencioso: servicio instalado/desinstalado, `notify-uninstall --reason manual`, `MajorUpgrade`. Sin pantallas. TOKEN/SERVER como propiedades. `build.ps1` construye el agente en release y genera el MSI. | Instalación silenciosa en sobremesa (`TOKEN=` vacío, sin CA_CheckToken); servicio aparece en `services.msc`; desinstalación limpia; MSI generado en `web/public/agent/`. |
+| **3** | API `POST /v1/enroll/check` + subcomando `check-token` del agente. Tests del endpoint. | El endpoint responde con los casos correctos; `guaitiq-agent.exe check-token --token … --server …` imprime JSON y devuelve exit-code correcto. |
+| **4** | Custom action `CA_CheckToken` en la secuencia silenciosa: token inválido → fallo limpio con mensaje en el log; servidor caído → aviso en log pero continúa. | Instalar con TOKEN inválido → falla; con servidor caído → instala y deja aviso; con TOKEN válido → instala, equipo aparece en `/pendientes`. |
+| **5** | Pantallas UI: Bienvenida, T&C con casilla, Token (campo+comprobar), Instalar, Fin. Icono y banner de marca. | Doble clic sobre el MSI en la VM → pantallas en orden; casilla T&C obligatoria; botón "Comprobar" llama a `check-token`; token inválido → no avanza; token válido → instala; equipo en `/pendientes`. |
+| **6** | Evento "installed" ampliado: `install_mode` e `terms_version`. Agente lee el archivo de versión que deja el instalador. | Instalar en modo UI → evento llega al servidor con `install_mode: "ui"` y `terms_version: "1.0"`. Instalar en silencioso → `install_mode: "silent"`, `terms_version: null`. |
+| **7** | Panel: "Descargar instalador", "Copiar token", "Copiar comando" en pestaña Tokens, modal "+ Añadir equipo" y `/pendientes`. MSI servido desde `/agent/guaitiq-agent.msi`. | Los tres botones aparecen en cada punto; el comando copiado tiene el TOKEN correcto del cliente/sede; el MSI descarga. |
+| **8** | Pruebas end-to-end: VM con instalación silenciosa y con UI; re-registro del agente del sobremesa. | Ambos modos instalan sin errores; el equipo aparece en `/pendientes`, se asigna y envía métricas a los 5 minutos; re-registro con `--force` funciona. |

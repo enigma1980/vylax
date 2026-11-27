@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Guaitiq Agent — Instalador MSI
+  WiX v5.0.2 (MS-RL). NO subir a v6+ sin pagar la OSMF.
+  Documentación: installer/README.md
+
+  Build:
+    wix build guaitiq-agent.wxs -arch x64 -out bin/guaitiq-agent.msi \
+        -d AgentExe=bin/guaitiq-agent.exe [-d AgentIco=bin/guaitiq-agent.ico]
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <Package
+    Name="Guaitiq Agent"
+    Manufacturer="Guaitiq"
+    Version="0.1.0"
+    UpgradeCode="A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+    Language="3082"
+    Codepage="1252"
+    InstallerVersion="500"
+    Compressed="yes">
+
+    <!-- Desinstala versiones anteriores antes de instalar la nueva -->
+    <MajorUpgrade
+      DowngradeErrorMessage="Ya hay instalada una versión más reciente de Guaitiq Agent."
+      Schedule="afterInstallInitialize" />
+
+    <!-- TOKEN: se pasa como msiexec TOKEN=…; Hidden impide que aparezca en logs -->
+    <Property Id="TOKEN"  Hidden="yes" />
+    <!-- SERVER: valor por defecto para pruebas. Sobrescribible con SERVER=… -->
+    <Property Id="SERVER" Value="http://192.168.1.51:3000" />
+
+    <!-- Directorio de instalación -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="Guaitiq">
+
+        <Component Id="AgentExeComponent"
+                   Guid="B1C2D3E4-F5A6-7890-BCDE-F12345678901">
+          <!-- Source se pasa con -d AgentExe=ruta en el comando wix build -->
+          <File Id="AgentExeFile"
+                Source="$(var.AgentExe)"
+                KeyPath="yes" />
+        </Component>
+
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Guaitiq Agent" Level="1">
+      <ComponentRef Id="AgentExeComponent" />
+    </Feature>
+
+    <!--
+      Las custom actions (service install/enroll/start/stop, notify-uninstall,
+      check-token) se añaden en la parte 2 y 3 del plan.
+    -->
+
+  </Package>
+</Wix>

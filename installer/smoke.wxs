@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Smoke test: solo comprueba que el toolchain WiX 5.0.2 funciona.
+  No instala nada. Borrar una vez superada la parte 1.
+  Uso: wix build smoke.wxs -arch x64 -out bin/smoke.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Smoke Test"
+    Manufacturer="Guaitiq"
+    Version="0.0.1"
+    UpgradeCode="00000000-0000-0000-0000-000000000001"
+    Language="3082"
+    InstallerVersion="500">
+  </Package>
+</Wix>
