@@ -21,3 +21,6 @@ Thumbs.db
 agent/salida*.json
 web/next-env.d.ts
 web/tsconfig.tsbuildinfo
+
+# Binarios del instalador (generados por installer/build.ps1)
+web/public/agent/*.msi

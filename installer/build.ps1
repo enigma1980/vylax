@@ -77,6 +77,17 @@ $wixArgs = @(
 )
 if (Test-Path $agentIco) { $wixArgs += @("-d", "AgentIco=$agentIco") }
 
+# Extensiones instaladas (añadir con: wix extension add <ext>/5.0.2)
+# Parte 2+: WixToolset.Util.wixext  — wix extension add WixToolset.Util.wixext/5.0.2
+# Parte 5+: WixToolset.UI.wixext    — wix extension add WixToolset.UI.wixext/5.0.2
+$installedExts = & wix extension list 2>&1
+if ($installedExts -match "WixToolset\.Util\.wixext") {
+    $wixArgs += @("-ext", "WixToolset.Util.wixext")
+}
+if ($installedExts -match "WixToolset\.UI\.wixext") {
+    $wixArgs += @("-ext", "WixToolset.UI.wixext")
+}
+
 & wix @wixArgs
 if ($LASTEXITCODE -ne 0) { throw "Error generando el MSI." }
 Write-Host "MSI generado: $msiOut"

@@ -8,6 +8,25 @@
 | WiX CLI | **5.0.2 (fijada)** | `dotnet tool install --global wix --version 5.0.2` |
 | Go | 1.22+ | ya disponible |
 
+> **Posible problema al instalar WiX:** si `dotnet tool install` falla con
+> "Unable to find package", añade primero la fuente oficial de NuGet:
+> ```
+> dotnet nuget add source https://api.nuget.org/v3/index.json -n nuget.org
+> ```
+> Después vuelve a ejecutar el `dotnet tool install`.
+
+## Extensiones WiX (instalar una sola vez)
+
+```powershell
+# Parte 2+: util (WixQuietExec, EventSource, etc.)
+wix extension add WixToolset.Util.wixext/5.0.2
+
+# Parte 5: pantallas del instalador UI
+wix extension add WixToolset.UI.wixext/5.0.2
+```
+
+Verificar las instaladas: `wix extension list`
+
 > **IMPORTANTE — No subir a WiX v6 o superior sin pagar la OSMF.**
 > WiX 6.0.0+ requiere pagar la Open Source Maintenance Fee para uso comercial
 > de los binarios publicados en NuGet. WiX 5.0.2 está bajo MS-RL puro (verificado
