@@ -12,7 +12,7 @@ import {
 } from '@/db/schema';
 import { eq, sql, desc } from 'drizzle-orm';
 import { authenticateDevice } from '@/lib/device-auth';
-import { publicIpOrNull } from '@/lib/net-utils';
+import { publicIpOrNull, getClientIp } from '@/lib/net-utils';
 import {
   reportEnvelopeSchema,
   MetricsReport,
@@ -23,12 +23,6 @@ import {
 } from '@/validators/reports';
 
 const gunzipAsync = promisify(gunzip);
-
-function getClientIp(req: NextRequest): string | null {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0].trim();
-  return null;
-}
 
 async function readBody(req: NextRequest): Promise<unknown> {
   const encoding = req.headers.get('content-encoding');

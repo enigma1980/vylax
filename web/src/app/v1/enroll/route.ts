@@ -16,7 +16,7 @@ import {
   tokenPrefix,
 } from '@/lib/crypto';
 import { DEFAULT_CONFIG } from '@/lib/config-defaults';
-import { publicIpOrNull } from '@/lib/net-utils';
+import { publicIpOrNull, getClientIp } from '@/lib/net-utils';
 
 // UUIDs de relleno que no identifican de forma fiable a un equipo
 const PLACEHOLDER_UUIDS = new Set([
@@ -46,12 +46,6 @@ async function resolveSiteByIp(
     ))
     .limit(1);
   return rows[0]?.id ?? null;
-}
-
-function getClientIp(req: NextRequest): string | null {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0].trim();
-  return null;
 }
 
 const bodySchema = z.object({

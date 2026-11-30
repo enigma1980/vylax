@@ -396,14 +396,23 @@ func cmdService(args []string) {
 //   0 = token válido
 //   1 = token inválido o revocado (401)
 //   2 = servidor no responde o límite de intentos superado
+// cmdCheckToken verifica un token de alta llamando a POST /v1/enroll/check.
+//
+// Salida estándar: JSON con el resultado.
+// Código de salida:
+//
+//	0 = token válido  (siempre con --installer cuando el servidor no responde)
+//	1 = token inválido o revocado (401)
+//	2 = servidor no responde o límite de intentos superado (sin --installer)
 func cmdCheckToken(args []string) {
-	fs := flag.NewFlagSet("check-token", flag.ExitOnError)
-	token  := fs.String("token",  "", "token de alta a comprobar")
-	server := fs.String("server", "", "URL base del servidor")
+	fs        := flag.NewFlagSet("check-token", flag.ExitOnError)
+	token     := fs.String("token",     "", "token de alta a comprobar")
+	server    := fs.String("server",    "", "URL base del servidor")
+	installer := fs.Bool("installer",  false, "modo instalador: salida 0 cuando el servidor no responde")
 	_ = fs.Parse(args)
 
 	if *token == "" || *server == "" {
-		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url>")
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url> [--installer]")
 		os.Exit(2)
 	}
 
@@ -413,6 +422,13 @@ func cmdCheckToken(args []string) {
 			out, _ := json.Marshal(map[string]any{"valid": false, "error": "token invalido o revocado"})
 			fmt.Println(string(out))
 			os.Exit(1)
+		}
+		// Servidor no responde o límite de intentos: en modo instalador continuamos
+		if *installer {
+			msg := err.Error()
+			out, _ := json.Marshal(map[string]any{"valid": false, "unreachable": true, "error": msg})
+			fmt.Println(string(out))
+			os.Exit(0)
 		}
 		if err == client.ErrCheckRateLimited {
 			out, _ := json.Marshal(map[string]any{"valid": false, "error": "limite de intentos", "retry_after": int(retryAfter.Seconds())})

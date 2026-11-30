@@ -4,6 +4,7 @@ import { db } from '@/db';
 import { enrollmentTokens, clients, sites } from '@/db/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 import { sha256hex, safeCompareHex, tokenPrefix } from '@/lib/crypto';
+import { getClientIp } from '@/lib/net-utils';
 
 // ---------------------------------------------------------------------------
 // Rate limiter en memoria: 10 intentos por IP por minuto
@@ -29,7 +30,7 @@ function checkRate(ip: string): { ok: boolean; retryAfter: number } {
 }
 
 function getIp(req: NextRequest): string {
-  return req.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'unknown';
+  return getClientIp(req) ?? req.headers.get('x-real-ip') ?? 'unknown';
 }
 
 // ---------------------------------------------------------------------------

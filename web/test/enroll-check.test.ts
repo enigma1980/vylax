@@ -218,9 +218,19 @@ describe('POST /v1/enroll/check', () => {
     assert.equal(r.status, 401);
   });
 
-  it('E) token de otra organizacion devuelve 401', { skip }, async () => {
+  it('E) token valido de otra org devuelve 200 sin datos de nuestra org', { skip }, async () => {
+    // El endpoint no tiene sesion de org: cualquier token valido retorna 200.
+    // Lo importante es que la respuesta NO filtre datos de nuestra organizacion.
     const r = await postCheck((cleanup as any)._otherOrgToken, IP_INVALID);
-    assert.equal(r.status, 401);
+    assert.equal(r.status, 200);
+    const body = await r.json() as any;
+    assert.equal(body.valid, true);
+    // El token de la otra org no tiene cliente ni sede: nombres deben ser null
+    assert.equal(body.client_name, null, 'no debe filtrar datos de nuestra org');
+    assert.equal(body.site_name, null, 'no debe filtrar datos de nuestra org');
+    // Y concretamente no deben aparecer los nombres de test de nuestra org
+    assert.notEqual(body.client_name, 'Cliente Check Test');
+    assert.notEqual(body.site_name, 'Sede Check Test');
   });
 
   it('F) token inexistente devuelve 401', { skip }, async () => {

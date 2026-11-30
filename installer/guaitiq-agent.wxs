@@ -50,6 +50,10 @@
     <!-- Sobrescribible con SERVER=... en la línea de comando.               -->
     <Property Id="SERVER" Value="http://192.168.1.51:3000" />
 
+    <!-- Propiedad para CA_CheckToken: comando que verifica el token.        -->
+    <!-- Hidden impide que el TOKEN aparezca en los logs de msiexec /l*v.   -->
+    <Property Id="CA_CheckToken" Hidden="yes" />
+
     <!-- Propiedad para pasar TOKEN a la CA diferida CA_Enroll.             -->
     <!-- Hidden impide que el TOKEN aparezca en los logs de msiexec /l*v.   -->
     <Property Id="CA_Enroll" Hidden="yes" />
@@ -128,6 +132,22 @@
          - El servicio corre como LocalSystem.
          ══════════════════════════════════════════════════════════════════════ -->
 
+    <!-- CheckToken: verifica el token antes de instalar el servicio.       -->
+    <!-- Llama a: guaitiq-agent.exe check-token [opciones] [flag instalador] -->
+    <!-- Flag instalador: exit 0 cuando servidor no responde (instala igual) -->
+    <!-- Token invalido: exit 1; Return=check falla la instalacion.         -->
+    <CustomAction Id="SetCA_CheckToken"
+                  Property="CA_CheckToken"
+                  Value="&quot;[#AgentExeFile]&quot; check-token --server [SERVER] --token [TOKEN] --installer"
+                  Execute="immediate" />
+    <CustomAction Id="CA_CheckToken"
+                  BinaryRef="Wix4UtilCA_X64"
+                  DllEntry="WixQuietExec64"
+                  Execute="deferred"
+                  Return="check"
+                  Impersonate="no"
+                  HideTarget="yes" />
+
     <!-- ── Enroll: preparar command data en la secuencia inmediata ─────────── -->
     <!-- Establece CA_Enroll (Hidden) con la línea de comando completa.       -->
     <!-- TOKEN se expande aquí, en la fase inmediata, donde las propiedades   -->
@@ -183,6 +203,16 @@
          SECUENCIAS
          ══════════════════════════════════════════════════════════════════════ -->
     <InstallExecuteSequence>
+
+      <!-- Verificar token antes de instalar (solo cuando TOKEN no es vacio). -->
+      <!-- Token invalido: exit 1, Return=check falla la instalacion.        -->
+      <!-- Servidor caido: flag instalador da exit 0, instalacion continua.  -->
+      <Custom Action="SetCA_CheckToken"
+              Before="CA_CheckToken"
+              Condition="NOT Installed AND TOKEN" />
+      <Custom Action="CA_CheckToken"
+              Before="SetCA_Enroll"
+              Condition="NOT Installed AND TOKEN" />
 
       <!-- ── Preparar datos para CA_Enroll (fase inmediata) ───────────────── -->
       <!-- Debe ejecutarse antes de que InstallFinalize genere el script       -->

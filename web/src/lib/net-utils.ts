@@ -1,3 +1,19 @@
+import { type NextRequest } from 'next/server';
+
+/**
+ * Devuelve la IP real del cliente.
+ * Solo lee X-Forwarded-For si TRUST_PROXY=1 o TRUST_PROXY=true,
+ * para evitar que un cliente externo falsifique su IP.
+ */
+export function getClientIp(req: NextRequest): string | null {
+  const trusted = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+  if (trusted) {
+    const fwd = req.headers.get('x-forwarded-for');
+    if (fwd) return fwd.split(',')[0].trim();
+  }
+  return null;
+}
+
 /**
  * Devuelve null si la IP es de loopback, privada o link-local.
  * Se usa para guardar solo IPs públicas reales en la BD.
