@@ -16,6 +16,7 @@ import {
   tokenPrefix,
 } from '@/lib/crypto';
 import { DEFAULT_CONFIG } from '@/lib/config-defaults';
+import { publicIpOrNull } from '@/lib/net-utils';
 
 // UUIDs de relleno que no identifican de forma fiable a un equipo
 const PLACEHOLDER_UUIDS = new Set([
@@ -113,7 +114,7 @@ async function handleEnroll(
   }
 
   const orgId = matchedToken.organizationId;
-  const publicIp = getClientIp(req);
+  const publicIp = publicIpOrNull(getClientIp(req));
 
   // Detectar reinstalación por smbios_uuid dentro de la misma organización
   const rawUuid = data.hardware_id?.smbios_uuid;
@@ -168,6 +169,7 @@ async function handleEnroll(
         agentVersion:         data.agent_version ?? null,
         publicIp,
         uninstalledAt:        null,
+        enrolledAt:           new Date(),
       })
       .where(eq(devices.id, existingDevice.id));
 
@@ -206,6 +208,7 @@ async function handleEnroll(
         credentialHash,
         enrollmentTokenId:   matchedToken.id,
         agentVersion:        data.agent_version ?? null,
+        enrolledAt:          new Date(),
       })
       .returning({ id: devices.id });
 

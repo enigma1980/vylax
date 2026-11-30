@@ -12,6 +12,7 @@ import {
 } from '@/db/schema';
 import { eq, sql, desc } from 'drizzle-orm';
 import { authenticateDevice } from '@/lib/device-auth';
+import { publicIpOrNull } from '@/lib/net-utils';
 import {
   reportEnvelopeSchema,
   MetricsReport,
@@ -242,6 +243,7 @@ async function processEvent(
   deviceId: string,
   orgId: string,
   r: EventReport,
+  enrolledAt: Date | null,
 ): Promise<void> {
   // Si el INSERT es un duplicado (mismo device+tipo+occurred_at ya existe),
   // el evento ya fue procesado en su momento: saltar también el UPDATE de devices.
@@ -261,9 +263,13 @@ async function processEvent(
 
   const eventData = r.data as { reason?: string } | undefined;
   if (r.event === 'uninstall' && eventData?.reason === 'manual') {
+    // Ignorar eventos obsoletos: si el equipo fue re-inscrito después de que
+    // se generara este evento, no debe volver a marcarse como desinstalado.
+    const occurredAt = new Date(r.occurred_at);
+    if (enrolledAt && occurredAt < enrolledAt) return;
     await db
       .update(devices)
-      .set({ status: 'uninstalled', uninstalledAt: new Date(r.occurred_at) })
+      .set({ status: 'uninstalled', uninstalledAt: occurredAt })
       .where(eq(devices.id, deviceId));
   }
 }
@@ -340,7 +346,7 @@ export async function POST(req: NextRequest) {
         break;
 
       case 'event':
-        await processEvent(device.id, device.organizationId, report);
+        await processEvent(device.id, device.organizationId, report, device.enrolledAt);
         break;
     }
   }
@@ -352,7 +358,7 @@ export async function POST(req: NextRequest) {
   await db
     .update(devices)
     .set({
-      publicIp:     publicIp,
+      publicIp:     publicIpOrNull(publicIp),
       agentVersion: envelope.agent_version ?? null,
       lastSeenAt:   new Date(),
     })

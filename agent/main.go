@@ -175,6 +175,11 @@ func diagLogf(format string, v ...any) {
 		return
 	}
 	defer f.Close()
+	// Escribir BOM UTF-8 si el archivo acaba de crearse (tamaño 0).
+	// Permite que PowerShell y el Bloc de notas lo abran correctamente con acentos.
+	if info, err2 := f.Stat(); err2 == nil && info.Size() == 0 {
+		_, _ = f.Write([]byte{0xEF, 0xBB, 0xBF})
+	}
 	line := fmt.Sprintf("%s  "+format+"\n", append([]any{time.Now().Format("2006/01/02 15:04:05")}, v...)...)
 	_, _ = fmt.Fprint(f, line)
 }

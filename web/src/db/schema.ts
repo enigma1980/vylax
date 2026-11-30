@@ -187,6 +187,7 @@ export const devices = pgTable(
     criticalServices:     jsonb('critical_services'),   // string[] de nombres internos de servicio (MSSQLSERVER…)
     credentialRevokedAt:  tstz('credential_revoked_at'), // non-null → el agente recibe 401
     createdAt:            tstz('created_at').notNull().defaultNow(),
+    enrolledAt:           tstz('enrolled_at'),           // actualizado en cada enroll/re-enroll
     uninstalledAt:        tstz('uninstalled_at'),
     lastSeenAt:           tstz('last_seen_at'),
   },

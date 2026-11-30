@@ -12,6 +12,7 @@ export type AuthedDevice = {
   status: string;
   configVersion: number;
   criticalServices: unknown;
+  enrolledAt: Date | null;
 };
 
 export async function authenticateDevice(
@@ -36,6 +37,7 @@ export async function authenticateDevice(
       configVersion: devices.configVersion,
       credentialRevokedAt: devices.credentialRevokedAt,
       criticalServices: devices.criticalServices,
+      enrolledAt: devices.enrolledAt,
     })
     .from(devices)
     .where(eq(devices.id, deviceId))
@@ -58,5 +60,6 @@ export async function authenticateDevice(
     status: device.status,
     configVersion: device.configVersion,
     criticalServices: device.criticalServices,
+    enrolledAt: device.enrolledAt,
   };
 }
