@@ -138,6 +138,65 @@ func (c *Client) GetConfig() (*report.ConfigResponse, error) {
 	return &cfg, nil
 }
 
+// CheckTokenResult es la respuesta de POST /v1/enroll/check.
+type CheckTokenResult struct {
+	Valid       bool    `json:"valid"`
+	Scope       string  `json:"scope"`
+	ClientName  *string `json:"client_name"`
+	SiteName    *string `json:"site_name"`
+}
+
+// ErrCheckUnauthorized indica que el token es inválido o está revocado (401).
+var ErrCheckUnauthorized = fmt.Errorf("token inválido o revocado (401)")
+
+// ErrCheckRateLimited indica que se ha superado el límite de intentos (429).
+var ErrCheckRateLimited = fmt.Errorf("límite de intentos superado (429)")
+
+// CheckToken llama a POST /v1/enroll/check sin credencial de dispositivo.
+// Devuelve (result, retryAfter, error).
+// Errores posibles: ErrCheckUnauthorized, ErrCheckRateLimited, o error de red/servidor.
+func CheckToken(serverURL, token string) (*CheckTokenResult, time.Duration, error) {
+	if err := validateURL(serverURL); err != nil {
+		return nil, 0, err
+	}
+	body, err := json.Marshal(map[string]any{
+		"schema_version":   1,
+		"enrollment_token": token,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	hc := &http.Client{Timeout: httpTimeout}
+	req, err := http.NewRequest(http.MethodPost, serverURL+"/v1/enroll/check", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("POST /v1/enroll/check: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var r CheckTokenResult
+		if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+			return nil, 0, fmt.Errorf("parsear respuesta: %w", err)
+		}
+		return &r, 0, nil
+	case http.StatusUnauthorized:
+		return nil, 0, ErrCheckUnauthorized
+	case http.StatusTooManyRequests:
+		d := parseRetryAfter(resp.Header.Get("Retry-After"))
+		return nil, d, ErrCheckRateLimited
+	default:
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return nil, 0, fmt.Errorf("error %d: %s", resp.StatusCode, b)
+	}
+}
+
 // Enroll hace POST /v1/enroll sin autenticación de dispositivo.
 func Enroll(serverURL string, body *report.EnrollRequest) (*report.EnrollResponse, error) {
 	if err := validateURL(serverURL); err != nil {

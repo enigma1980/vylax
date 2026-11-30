@@ -46,6 +46,8 @@ func main() {
 			cmdEnroll(os.Args[2:])
 		case "service":
 			cmdService(os.Args[2:])
+		case "check-token":
+			cmdCheckToken(os.Args[2:])
 		case "notify-uninstall":
 			cmdNotifyUninstall(os.Args[2:])
 		case "dump":
@@ -82,6 +84,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe <subcomando>")
 	fmt.Fprintln(os.Stderr, "  run [--fast]                                          Ejecuta el agente en primer plano")
 	fmt.Fprintln(os.Stderr, "  enroll --server <url> --token <token> [--force]       Alta del equipo")
+	fmt.Fprintln(os.Stderr, "  check-token --token <token> --server <url>            Verifica un token de alta")
 	fmt.Fprintln(os.Stderr, "  service status                                        Estado del servicio de Windows")
 	fmt.Fprintln(os.Stderr, "  notify-uninstall [--reason manual|upgrade]            Notifica una desinstalacion")
 	fmt.Fprintln(os.Stderr, "                   [--initiated-by <usuario>]")
@@ -382,6 +385,48 @@ func cmdService(args []string) {
 		fmt.Fprintln(os.Stderr, "  El servicio se instala y gestiona únicamente mediante el MSI.")
 		os.Exit(1)
 	}
+}
+
+// ---- subcomando: check-token ----
+
+// cmdCheckToken verifica un token de alta llamando a POST /v1/enroll/check.
+//
+// Salida estándar: JSON con el resultado.
+// Código de salida:
+//   0 = token válido
+//   1 = token inválido o revocado (401)
+//   2 = servidor no responde o límite de intentos superado
+func cmdCheckToken(args []string) {
+	fs := flag.NewFlagSet("check-token", flag.ExitOnError)
+	token  := fs.String("token",  "", "token de alta a comprobar")
+	server := fs.String("server", "", "URL base del servidor")
+	_ = fs.Parse(args)
+
+	if *token == "" || *server == "" {
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url>")
+		os.Exit(2)
+	}
+
+	result, retryAfter, err := client.CheckToken(*server, *token)
+	if err != nil {
+		if err == client.ErrCheckUnauthorized {
+			out, _ := json.Marshal(map[string]any{"valid": false, "error": "token invalido o revocado"})
+			fmt.Println(string(out))
+			os.Exit(1)
+		}
+		if err == client.ErrCheckRateLimited {
+			out, _ := json.Marshal(map[string]any{"valid": false, "error": "limite de intentos", "retry_after": int(retryAfter.Seconds())})
+			fmt.Println(string(out))
+			os.Exit(2)
+		}
+		out, _ := json.Marshal(map[string]any{"valid": false, "error": err.Error()})
+		fmt.Println(string(out))
+		os.Exit(2)
+	}
+
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	os.Exit(0)
 }
 
 // ---- subcomando: notify-uninstall ----
