@@ -96,9 +96,9 @@
                   Impersonate="no" />
 
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe enroll --server [SERVER] --token [TOKEN] --force  -->
+    <!-- guaitiq-agent.exe enroll -server [SERVER] -token [TOKEN] -force     -->
     <!-- HideTarget oculta el comando (y por tanto el TOKEN) en los logs.    -->
-    <!-- Solo se ejecuta si TOKEN no está vacío.                             -->
+    <!-- Solo se ejecuta si TOKEN no esta vacio.                             -->
     <CustomAction Id="CA_Enroll"
                   FileRef="AgentExeFile"
                   ExeCommand="[CustomActionData]"
@@ -116,11 +116,11 @@
                   Return="check"
                   Impersonate="no" />
 
-    <!-- ── Notificar desinstalación ───────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe notify-uninstall --reason manual                  -->
-    <!-- Escribe el marcador de desinstalación y envía el evento al servidor. -->
+    <!-- ── Notificar desinstalacion ────────────────────────────────────────── -->
+    <!-- guaitiq-agent.exe notify-uninstall -reason manual                   -->
+    <!-- Escribe el marcador de desinstalacion y envia el evento al servidor. -->
     <!-- Return="ignore" porque si el servidor no responde, se guarda en     -->
-    <!-- caché y no debe bloquear la desinstalación.                        -->
+    <!-- cache y no debe bloquear la desinstalacion.                         -->
     <CustomAction Id="CA_NotifyUninstall"
                   FileRef="AgentExeFile"
                   ExeCommand="notify-uninstall --reason manual"
@@ -156,35 +156,41 @@
       <!-- SetCA_Enroll solo cuando hay TOKEN. Debe ejecutarse antes de       -->
       <!-- InstallFiles (que es cuando empiezan las CAs diferidas).          -->
       <Custom Action="SetCA_Enroll"
-              After="InstallInitialize">NOT Installed AND TOKEN</Custom>
+              After="InstallInitialize"
+              Condition="NOT Installed AND TOKEN" />
 
-      <!-- ── Instalación (solo en instalación nueva, no en desinstalación) ── -->
-      <!-- CA_ServiceInstall: después de que el .exe esté en su destino.     -->
+      <!-- ── Instalacion (solo en instalacion nueva, no en desinstalacion) ── -->
+      <!-- CA_ServiceInstall: despues de que el .exe este en su destino.     -->
       <Custom Action="CA_ServiceInstall"
-              After="InstallFiles">NOT Installed</Custom>
+              After="InstallFiles"
+              Condition="NOT Installed" />
 
-      <!-- CA_Enroll: después de instalar el servicio, solo si hay TOKEN.    -->
+      <!-- CA_Enroll: despues de instalar el servicio, solo si hay TOKEN.    -->
       <Custom Action="CA_Enroll"
-              After="CA_ServiceInstall">NOT Installed AND TOKEN</Custom>
+              After="CA_ServiceInstall"
+              Condition="NOT Installed AND TOKEN" />
 
-      <!-- CA_ServiceStart: siempre después del alta (con o sin TOKEN).      -->
-      <!-- Si no hay TOKEN, el servicio arranca sin credenciales, ve que no  -->
-      <!-- hay config.json y sale limpiamente (útil para pruebas de parte 2).-->
+      <!-- CA_ServiceStart: siempre despues del alta (con o sin TOKEN).      -->
+      <!-- Sin TOKEN el servicio arranca, ve que no hay config.json y sale.  -->
       <Custom Action="CA_ServiceStart"
-              After="CA_Enroll">NOT Installed</Custom>
+              After="CA_Enroll"
+              Condition="NOT Installed" />
 
-      <!-- ── Desinstalación (REMOVE="ALL") ─────────────────────────────── -->
-      <!-- Orden: notificar → detener → desinstalar → RemoveFiles (exe borrado) -->
-      <!-- En upgrade (MajorUpgrade), estos pasos corren para la versión    -->
-      <!-- antigua. La gestión del --reason upgrade se añade en la parte 4. -->
+      <!-- ── Desinstalacion (REMOVE="ALL") ─────────────────────────────── -->
+      <!-- Orden: notificar - detener - desinstalar - RemoveFiles (exe borrado) -->
+      <!-- En upgrade (MajorUpgrade), estos pasos corren para la version    -->
+      <!-- antigua. La gestion del -reason upgrade se anade en la parte 4.  -->
       <Custom Action="CA_NotifyUninstall"
-              Before="RemoveFiles">REMOVE="ALL"</Custom>
+              Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot;" />
 
       <Custom Action="CA_ServiceStop"
-              After="CA_NotifyUninstall">REMOVE="ALL"</Custom>
+              After="CA_NotifyUninstall"
+              Condition="REMOVE=&quot;ALL&quot;" />
 
       <Custom Action="CA_ServiceUninstall"
-              After="CA_ServiceStop">REMOVE="ALL"</Custom>
+              After="CA_ServiceStop"
+              Condition="REMOVE=&quot;ALL&quot;" />
 
     </InstallExecuteSequence>
 
