@@ -192,6 +192,29 @@ func maskArgsForLog(args []string) []string {
 	return out
 }
 
+// currentUserForLog devuelve el usuario real del proceso leyendo el token de Windows.
+// os.Getenv("USERNAME") hereda el env del proceso padre (msiexec) y muestra el
+// usuario interactivo aunque el proceso corra como SYSTEM.
+func currentUserForLog() string {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token); err != nil {
+		return os.Getenv("USERNAME")
+	}
+	defer token.Close()
+	u, err := token.GetTokenUser()
+	if err != nil {
+		return os.Getenv("USERNAME")
+	}
+	account, domain, _, err := u.User.Sid.LookupAccount("")
+	if err != nil {
+		return u.User.Sid.String()
+	}
+	if domain != "" {
+		return domain + `\` + account
+	}
+	return account
+}
+
 // diagStartup registra el inicio del proceso: pid, args (sin token), cwd y privilegios.
 func diagStartup(args []string) {
 	wd, _ := os.Getwd()
@@ -201,7 +224,7 @@ func diagStartup(args []string) {
 		wd,
 		client.IsElevated(),
 		client.IsSystem(),
-		os.Getenv("USERNAME"),
+		currentUserForLog(),
 	)
 }
 

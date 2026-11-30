@@ -128,7 +128,7 @@
     <!-- de sesión son accesibles. La CA diferida lo lee via CustomActionData. -->
     <CustomAction Id="SetCA_Enroll"
                   Property="CA_Enroll"
-                  Value="enroll --server [SERVER] --token [TOKEN] --force"
+                  Value="&quot;[#AgentExeFile]&quot; enroll --server [SERVER] --token [TOKEN] --force"
                   Execute="immediate" />
 
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
@@ -138,9 +138,11 @@
     <!-- HideTarget oculta el TOKEN en los logs de msiexec.                  -->
     <!-- Return="ignore": un fallo de red no tumba la instalacion; el servicio -->
     <!-- arranca en modo pendiente y funciona en cuanto haya red.             -->
+    <!-- WixQuietExec64: lee CustomActionData (= propiedad CA_Enroll) como línea
+         de comando completa. FileRef+ExeCommand no pasa args en CAs diferidas. -->
     <CustomAction Id="CA_Enroll"
-                  FileRef="AgentExeFile"
-                  ExeCommand="[CustomActionData]"
+                  BinaryRef="Wix4UtilCA_X64"
+                  DllEntry="WixQuietExec64"
                   Execute="deferred"
                   Return="ignore"
                   Impersonate="no"
@@ -149,20 +151,24 @@
     <!-- ── Notificar desinstalacion manual ───────────────────────────────── -->
     <!-- guaitiq-agent.exe notify-uninstall -reason manual                    -->
     <!-- Se ejecuta en desinstalaciones manuales (no en actualizaciones).     -->
+    <CustomAction Id="SetCA_NotifyUninstall_Manual"
+                  Property="CA_NotifyUninstall_Manual"
+                  Value="&quot;[#AgentExeFile]&quot; notify-uninstall --reason manual"
+                  Execute="immediate" />
     <CustomAction Id="CA_NotifyUninstall_Manual"
-                  FileRef="AgentExeFile"
-                  ExeCommand="notify-uninstall --reason manual"
+                  BinaryRef="Wix4UtilCA_X64"
+                  DllEntry="WixQuietExec64"
                   Execute="deferred"
                   Return="ignore"
                   Impersonate="no" />
 
-    <!-- ── Notificar desinstalacion por actualizacion ───────────────────── -->
-    <!-- guaitiq-agent.exe notify-uninstall -reason upgrade                   -->
-    <!-- Se ejecuta cuando la version antigua se desinstala por MajorUpgrade. -->
-    <!-- El servidor no genera alerta de desinstalacion real en este caso.    -->
+    <CustomAction Id="SetCA_NotifyUninstall_Upgrade"
+                  Property="CA_NotifyUninstall_Upgrade"
+                  Value="&quot;[#AgentExeFile]&quot; notify-uninstall --reason upgrade"
+                  Execute="immediate" />
     <CustomAction Id="CA_NotifyUninstall_Upgrade"
-                  FileRef="AgentExeFile"
-                  ExeCommand="notify-uninstall --reason upgrade"
+                  BinaryRef="Wix4UtilCA_X64"
+                  DllEntry="WixQuietExec64"
                   Execute="deferred"
                   Return="ignore"
                   Impersonate="no" />
@@ -175,26 +181,24 @@
       <!-- ── Preparar datos para CA_Enroll (fase inmediata) ───────────────── -->
       <!-- Debe ejecutarse antes de que InstallFinalize genere el script       -->
       <!-- diferido. Solo cuando hay TOKEN en una instalacion nueva.           -->
+      <!-- SetCA justo antes de CA para garantizar que CustomActionData tenga valor -->
       <Custom Action="SetCA_Enroll"
-              After="InstallInitialize"
+              Before="CA_Enroll"
               Condition="NOT Installed AND TOKEN" />
-
-      <!-- ── Alta del equipo (CA diferida) ──────────────────────────────── -->
-      <!-- Despues de InstallServices (servicio registrado en SCM) y          -->
-      <!-- antes de StartServices (servicio aun no arrancado).                -->
-      <!-- Garantiza que config.json exista cuando el servicio arranca.       -->
       <Custom Action="CA_Enroll"
               Before="StartServices"
               Condition="NOT Installed AND TOKEN" />
 
-      <!-- ── Notificar desinstalacion (CA diferida) ─────────────────────── -->
-      <!-- Antes de StopServices: el servicio aun esta en marcha y puede      -->
-      <!-- enviar el evento; ademas lee el marcador y omite service_stopped.  -->
-      <!-- El .exe aun existe (RemoveFiles no ha corrido).                    -->
+      <Custom Action="SetCA_NotifyUninstall_Manual"
+              Before="CA_NotifyUninstall_Manual"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CA_NotifyUninstall_Manual"
               Before="StopServices"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
+      <Custom Action="SetCA_NotifyUninstall_Upgrade"
+              Before="CA_NotifyUninstall_Upgrade"
+              Condition="REMOVE=&quot;ALL&quot; AND UPGRADINGPRODUCTCODE" />
       <Custom Action="CA_NotifyUninstall_Upgrade"
               Before="StopServices"
               Condition="REMOVE=&quot;ALL&quot; AND UPGRADINGPRODUCTCODE" />
