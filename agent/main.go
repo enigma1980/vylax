@@ -31,37 +31,51 @@ const agentVersion = "0.1.0"
 var procSetPriorityClass = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetPriorityClass")
 
 func main() {
-	// Detectar si se estÃ¡ ejecutando como servicio de Windows antes de procesar argumentos.
+	// diagStartup escribe siempre, incluso antes de que fallen otras cosas.
+	diagStartup(os.Args)
+
+	// Si hay argumentos, es modo CLI o custom action del MSI: nunca entrar en modo
+	// servicio aunque IsWindowsService() devuelva true (los CAs diferidos con
+	// Impersonate="no" corren en sesión 0 y pueden ser detectados como servicio).
+	if len(os.Args) >= 2 {
+		diagLogf("modo CLI, subcomando=%q", os.Args[1])
+		switch os.Args[1] {
+		case "run":
+			cmdRun(os.Args[2:])
+		case "enroll":
+			cmdEnroll(os.Args[2:])
+		case "service":
+			cmdService(os.Args[2:])
+		case "notify-uninstall":
+			cmdNotifyUninstall(os.Args[2:])
+		case "dump":
+			cmdDump(os.Args[2:])
+		default:
+			diagLogf("subcomando desconocido: %q", os.Args[1])
+			fmt.Fprintf(os.Stderr, "subcomando desconocido: %q\n", os.Args[1])
+			printUsage()
+			os.Exit(1)
+		}
+		return
+	}
+
+	// Sin argumentos: comprobar si arrancó como servicio de Windows.
 	isService, err := winsvc.IsWindowsService()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error al detectar modo de ejecuciÃ³n:", err)
-		os.Exit(1)
+		// Error inusual; asumir servicio para no bloquear el SCM.
+		diagLogf("IsWindowsService error: %v; asumiendo servicio", err)
+		runAsWindowsService()
+		return
 	}
+	diagLogf("IsWindowsService=%v", isService)
 	if isService {
 		runAsWindowsService()
 		return
 	}
 
-	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(1)
-	}
-	switch os.Args[1] {
-	case "run":
-		cmdRun(os.Args[2:])
-	case "enroll":
-		cmdEnroll(os.Args[2:])
-	case "service":
-		cmdService(os.Args[2:])
-	case "notify-uninstall":
-		cmdNotifyUninstall(os.Args[2:])
-	case "dump":
-		cmdDump(os.Args[2:])
-	default:
-		fmt.Fprintf(os.Stderr, "subcomando desconocido: %q\n", os.Args[1])
-		printUsage()
-		os.Exit(1)
-	}
+	diagLogf("sin subcomando y no es servicio; mostrando uso")
+	printUsage()
+	os.Exit(1)
 }
 
 func printUsage() {
@@ -151,30 +165,59 @@ func cmdRun(args []string) {
 	log.Printf("Guaitiq Agent detenido.")
 }
 
-// ---- subcomando: enroll ----
+// ---- diagnóstico de inicio ----
 
-// enrollLog escribe una línea de diagnóstico en C:\Windows\Temp\guaitiq-enroll.log.
-// No escribe el TOKEN ni ningún dato sensible. Falla silenciosamente si no puede abrir el archivo.
-func enrollLog(msg string) {
+// diagLogf escribe en C:\Windows\Temp\guaitiq-enroll.log desde la primera línea
+// de main(). Nunca escribe el TOKEN. Falla silenciosamente si no puede abrir el archivo.
+func diagLogf(format string, v ...any) {
 	f, err := os.OpenFile(`C:\Windows\Temp\guaitiq-enroll.log`, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s  %s\n", time.Now().Format("2006/01/02 15:04:05"), msg)
+	line := fmt.Sprintf("%s  "+format+"\n", append([]any{time.Now().Format("2006/01/02 15:04:05")}, v...)...)
+	_, _ = fmt.Fprint(f, line)
 }
 
+// maskArgsForLog devuelve una copia de args con el valor de --token sustituido por ***.
+func maskArgsForLog(args []string) []string {
+	out := make([]string, len(args))
+	copy(out, args)
+	for i, a := range out {
+		if i > 0 && (out[i-1] == "--token" || out[i-1] == "-token") {
+			out[i] = "***"
+		}
+		_ = a
+	}
+	return out
+}
+
+// diagStartup registra el inicio del proceso: pid, args (sin token), cwd y privilegios.
+func diagStartup(args []string) {
+	wd, _ := os.Getwd()
+	diagLogf("INICIO pid=%d args=%v cwd=%q elevated=%v system=%v user=%s",
+		os.Getpid(),
+		maskArgsForLog(args),
+		wd,
+		client.IsElevated(),
+		client.IsSystem(),
+		os.Getenv("USERNAME"),
+	)
+}
+
+// ---- subcomando: enroll ----
+
 func cmdEnroll(args []string) {
-	enrollLog("enroll: inicio")
+	diagLogf("enroll: inicio")
 
 	// SYSTEM (custom action MSI diferida con Impersonate=no) tiene privilegios
 	// suficientes aunque IsElevated() devuelva false (UAC no aplica a SYSTEM).
 	if !client.IsElevated() && !client.IsSystem() {
-		enrollLog("enroll: ERROR proceso no elevado")
+		diagLogf("enroll: ERROR proceso no elevado")
 		fmt.Fprintln(os.Stderr, "Guaitiq Agent necesita ejecutarse como administrador.")
 		os.Exit(1)
 	}
-	enrollLog("enroll: privilegios OK")
+	diagLogf("enroll: privilegios OK")
 
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	server := fs.String("server", "", "URL base del servidor (ej: https://guaitiq.example.com)")
@@ -183,28 +226,28 @@ func cmdEnroll(args []string) {
 	_ = fs.Parse(args)
 
 	if *server == "" || *token == "" {
-		enrollLog("enroll: ERROR falta --server o --token")
+		diagLogf("enroll: ERROR falta --server o --token (server=%q token_vacio=%v)", *server, *token == "")
 		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe enroll --server <url> --token <token>")
 		os.Exit(1)
 	}
-	enrollLog("enroll: server=" + *server)
+	diagLogf("enroll: server=%s", *server)
 
 	if err := client.SetupDataDir(); err != nil {
-		enrollLog("enroll: ERROR SetupDataDir: " + err.Error())
+		diagLogf("enroll: ERROR SetupDataDir: %v", err)
 		fmt.Fprintln(os.Stderr, "error al crear directorio de datos:", err)
 		os.Exit(1)
 	}
-	enrollLog("enroll: directorio de datos OK")
+	diagLogf("enroll: directorio de datos OK")
 
 	if !*force && client.CredentialExists() {
-		enrollLog("enroll: ERROR credencial existente (usa --force para sobrescribir)")
+		diagLogf("enroll: ERROR credencial existente (usa --force para sobrescribir)")
 		fmt.Fprintln(os.Stderr, "este equipo ya está registrado.")
 		fmt.Fprintln(os.Stderr, "Para volver a darlo de alta usa --force (sobrescribe la credencial actual):")
 		fmt.Fprintln(os.Stderr, "  guaitiq-agent.exe enroll --server <url> --token <token> --force")
 		os.Exit(1)
 	}
 
-	enrollLog("enroll: recopilando datos del equipo")
+	diagLogf("enroll: recopilando datos del equipo")
 	fmt.Println("recopilando datos del equipo...")
 	inv, _ := collector.CollectInventory()
 	hostname, _ := os.Hostname()
@@ -227,15 +270,15 @@ func cmdEnroll(args []string) {
 		DeviceTypeHint: detectDeviceType(inv.System.Chassis),
 	}
 
-	enrollLog("enroll: llamando a /v1/enroll en " + *server)
+	diagLogf("enroll: llamando a /v1/enroll en %s", *server)
 	fmt.Printf("registrando en %s...\n", *server)
 	resp, err := client.Enroll(*server, enrollReq)
 	if err != nil {
-		enrollLog("enroll: ERROR /v1/enroll: " + err.Error())
+		diagLogf("enroll: ERROR /v1/enroll: %v", err)
 		fmt.Fprintln(os.Stderr, "error en el alta:", err)
 		os.Exit(1)
 	}
-	enrollLog("enroll: alta OK device_id=" + resp.DeviceID)
+	diagLogf("enroll: alta OK device_id=%s", resp.DeviceID)
 
 	localCfg := &client.LocalConfig{
 		ServerURL:     *server,
@@ -243,16 +286,16 @@ func cmdEnroll(args []string) {
 		ConfigVersion: resp.Config.ConfigVersion,
 	}
 	if err := client.SaveConfig(localCfg); err != nil {
-		enrollLog("enroll: ERROR guardar config.json: " + err.Error())
+		diagLogf("enroll: ERROR guardar config.json: %v", err)
 		fmt.Fprintln(os.Stderr, "error al guardar config.json:", err)
 		os.Exit(1)
 	}
 	if err := client.SaveCredential(resp.DeviceSecret); err != nil {
-		enrollLog("enroll: ERROR guardar credencial: " + err.Error())
+		diagLogf("enroll: ERROR guardar credencial: %v", err)
 		fmt.Fprintln(os.Stderr, "error al guardar credencial:", err)
 		os.Exit(1)
 	}
-	enrollLog("enroll: credencial guardada OK")
+	diagLogf("enroll: credencial guardada OK")
 
 	fmt.Println("alta completada.")
 	fmt.Printf("  device_id: %s\n", resp.DeviceID)
