@@ -59,6 +59,7 @@ if ($installedExts -match "WixToolset\.UI\.wixext") {
 
 & wix @wixArgs
 if ($LASTEXITCODE -ne 0) { throw "Error generando el MSI." }
+Get-ChildItem $binDir -Filter "*.cab" | Remove-Item -Force
 Write-Host "MSI generado: $msiOut"
 
 # ── 3. Copiar al panel ───────────────────────────────────────────────────────
