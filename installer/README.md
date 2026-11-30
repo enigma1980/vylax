@@ -50,6 +50,16 @@ El script:
 2. Genera `installer/bin/guaitiq-agent.msi` con `wix build`
 3. Copia el MSI a `web/public/agent/guaitiq-agent.msi`
 
+## GUIDs del producto (NO CAMBIAR NUNCA)
+
+| GUID | Atributo | Descripción |
+|---|---|---|
+| `8260E882-13DB-46D3-8C97-C37F179DD380` | `UpgradeCode` | **Identidad permanente del producto.** Windows Installer lo usa para detectar instalaciones existentes y lanzar actualizaciones (MajorUpgrade). Si cambia, el MSI nuevo no encuentra el instalado y conviven en el sistema. |
+| `1FA8EF41-8110-4119-AE01-19EA5B81A90A` | `Component Guid` | Identidad del componente principal (AgentExeFile). Debe permanecer fijo para que el motor MSI haga referencia correcta al componente en actualizaciones y reparaciones. |
+
+> **ADVERTENCIA:** estos GUIDs son únicos y se generaron una sola vez con `[guid]::NewGuid()`.
+> Cambiarlos rompe las actualizaciones de todos los equipos ya desplegados.
+
 ## Instalación silenciosa
 
 ```powershell
