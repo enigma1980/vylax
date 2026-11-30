@@ -49,13 +49,13 @@ $wixArgs = @(
 )
 if (Test-Path $agentIco) { $wixArgs += @("-d", "AgentIco=$agentIco") }
 
-# Extensiones instaladas (añadir con: wix extension add <ext>/5.0.2)
-# Parte 2+: WixToolset.Util.wixext  — wix extension add WixToolset.Util.wixext/5.0.2
-# Parte 5+: WixToolset.UI.wixext    — wix extension add WixToolset.UI.wixext/5.0.2
-$installedExts = & wix extension list 2>&1
-if ($installedExts -match "WixToolset\.Util\.wixext") {
-    $wixArgs += @("-ext", "WixToolset.Util.wixext")
-}
+# Extensiones WiX
+# WixToolset.Util.wixext: obligatoria (util:ServiceConfig). Instalar con:
+#   wix extension add WixToolset.Util.wixext/5.0.2
+$wixArgs += @("-ext", "WixToolset.Util.wixext")
+
+# WixToolset.UI.wixext: opcional (parte 5). Si está instalada, incluirla.
+$installedExts = (& wix extension list) -join "`n"
 if ($installedExts -match "WixToolset\.UI\.wixext") {
     $wixArgs += @("-ext", "WixToolset.UI.wixext")
 }

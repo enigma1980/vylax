@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	golog "log"
 	"os"
 	"os/signal"
 	"runtime"
@@ -69,10 +68,10 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe <subcomando>")
 	fmt.Fprintln(os.Stderr, "  run [--fast]                                          Ejecuta el agente en primer plano")
 	fmt.Fprintln(os.Stderr, "  enroll --server <url> --token <token> [--force]       Alta del equipo")
-	fmt.Fprintln(os.Stderr, "  service install|uninstall|start|stop|status           GestiÃ³n del servicio de Windows")
-	fmt.Fprintln(os.Stderr, "  notify-uninstall [--reason manual|upgrade]            Notifica una desinstalaciÃ³n")
+	fmt.Fprintln(os.Stderr, "  service status                                        Estado del servicio de Windows")
+	fmt.Fprintln(os.Stderr, "  notify-uninstall [--reason manual|upgrade]            Notifica una desinstalacion")
 	fmt.Fprintln(os.Stderr, "                   [--initiated-by <usuario>]")
-	fmt.Fprintln(os.Stderr, "  dump [--quick] [--out <archivo>]                      Vuelca mÃ©tricas por consola")
+	fmt.Fprintln(os.Stderr, "  dump [--quick] [--out <archivo>]                      Vuelca metricas por consola")
 }
 
 // setPriority establece la prioridad del proceso a BELOW_NORMAL.
@@ -84,84 +83,11 @@ func setPriority() {
 
 // ---- modo servicio ----
 
-// pendingConfigSvc se usa cuando el agente arranca sin config.json (p. ej.
-// justo tras instalar el MSI sin haber hecho el alta). Señala SERVICE_RUNNING
-// al SCM (así CA_ServiceStart no falla) y espera, comprobando cada 30 s, a
-// que aparezca config.json; cuando aparece, para limpiamente para que el SCM
-// relance el proceso con la configuración completa.
-type pendingConfigSvc struct{}
-
-func (s *pendingConfigSvc) Execute(_ []string, r <-chan winsvc.ChangeRequest, status chan<- winsvc.Status) (bool, uint32) {
-	const accepts = winsvc.AcceptStop | winsvc.AcceptShutdown
-	status <- winsvc.Status{State: winsvc.StartPending}
-	status <- winsvc.Status{State: winsvc.Running, Accepts: accepts}
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case c, ok := <-r:
-			if !ok {
-				return false, 0
-			}
-			switch c.Cmd {
-			case winsvc.Stop, winsvc.Shutdown:
-				status <- winsvc.Status{State: winsvc.StopPending}
-				return false, 0
-			case winsvc.Interrogate:
-				status <- c.CurrentStatus
-			}
-		case <-ticker.C:
-			if _, err := client.LoadConfig(); err == nil {
-				// config.json ya existe; parar para que el SCM relance con ella.
-				status <- winsvc.Status{State: winsvc.StopPending}
-				return false, 0
-			}
-		}
-	}
-}
-
 func runAsWindowsService() {
 	setPriority()
-
-	cfg, err := client.LoadConfig()
-	if err != nil {
-		// Sin config aun: señalar SERVICE_RUNNING y esperar a que aparezca.
-		_ = winsvc.Run(service.ServiceName, &pendingConfigSvc{})
-		return
-	}
-	secret, err := client.LoadCredential()
-	if err != nil {
-		_ = winsvc.Run(service.ServiceName, &pendingConfigSvc{})
-		return
-	}
-	log, err := logger.New(client.LogFile)
-	if err != nil {
-		return
-	}
-	defer log.Close()
-
-	// Redirigir el log estÃ¡ndar de Go al archivo del agente para que los avisos
-	// de paquetes externos (gopsutil, wmi, etc.) tambiÃ©n aparezcan en modo servicio.
-	// En modo servicio stderr se descarta; sin esta redirecciÃ³n esos mensajes se perderÃ­an.
-	golog.SetOutput(log.Writer())
-	defer golog.SetOutput(os.Stderr)
-
-	// Si arrancamos tras una actualizaciÃ³n, borrar la marca de desinstalaciÃ³n.
-	if m := client.ReadUninstallMarker(); m != nil && m.Reason == "upgrade" {
-		client.DeleteUninstallMarker()
-		log.Printf("marcador de actualizaciÃ³n eliminado; arrancando tras actualizaciÃ³n")
-	}
-
-	hc, err := client.New(cfg.ServerURL, cfg.DeviceID, secret)
-	if err != nil {
-		log.Printf("URL del servidor invÃ¡lida: %v", err)
-		return
-	}
-
-	log.Printf("Guaitiq Agent %s iniciando como servicio (device=%s)", agentVersion, cfg.DeviceID)
-	if err := service.RunAsService(hc, cfg, log, agentVersion); err != nil {
-		log.Printf("error en svc.Run: %v", err)
-	}
+	// Toda la inicialización (config, credencial, log) ocurre de forma diferida
+	// dentro de service.RunAsService → guaitiqSvc.Execute.
+	_ = service.RunAsService(agentVersion)
 }
 
 // ---- subcomando: run ----
@@ -303,7 +229,7 @@ func cmdEnroll(args []string) {
 	fmt.Printf("  device_id: %s\n", resp.DeviceID)
 	fmt.Printf("  estado:    %s\n", resp.Status)
 	fmt.Printf("  config:    v%d\n", resp.Config.ConfigVersion)
-	fmt.Println("ejecuta 'guaitiq-agent.exe service install' para instalar el servicio.")
+	fmt.Println("el instalador MSI gestiona el servicio de Windows automáticamente.")
 
 	// Enviar evento installed (best-effort)
 	hc, err := client.New(*server, resp.DeviceID, resp.DeviceSecret)
@@ -332,40 +258,10 @@ func cmdService(args []string) {
 		os.Exit(1)
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe service install|uninstall|start|stop|status")
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe service status")
 		os.Exit(1)
 	}
 	switch args[0] {
-	case "install":
-		exePath, err := os.Executable()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "error al obtener ruta del ejecutable:", err)
-			os.Exit(1)
-		}
-		if err := service.Install(exePath); err != nil {
-			fmt.Fprintln(os.Stderr, "error al instalar:", err)
-			os.Exit(1)
-		}
-		fmt.Println("servicio instalado correctamente.")
-		fmt.Println("Para iniciarlo: guaitiq-agent.exe service start")
-	case "uninstall":
-		if err := service.Uninstall(); err != nil {
-			fmt.Fprintln(os.Stderr, "error al desinstalar:", err)
-			os.Exit(1)
-		}
-		fmt.Println("servicio desinstalado.")
-	case "start":
-		if err := service.Start(); err != nil {
-			fmt.Fprintln(os.Stderr, "error al iniciar:", err)
-			os.Exit(1)
-		}
-		fmt.Println("servicio iniciado.")
-	case "stop":
-		if err := service.Stop(); err != nil {
-			fmt.Fprintln(os.Stderr, "error al detener:", err)
-			os.Exit(1)
-		}
-		fmt.Println("servicio detenido.")
 	case "status":
 		st, err := service.QueryStatus()
 		if err != nil {
@@ -375,7 +271,8 @@ func cmdService(args []string) {
 		fmt.Printf("GuaitiqAgent: %s\n", st)
 	default:
 		fmt.Fprintf(os.Stderr, "subcomando desconocido: %q\n", args[0])
-		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe service install|uninstall|start|stop|status")
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe service status")
+		fmt.Fprintln(os.Stderr, "  El servicio se instala y gestiona únicamente mediante el MSI.")
 		os.Exit(1)
 	}
 }

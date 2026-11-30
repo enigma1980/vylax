@@ -6,9 +6,11 @@
 
   Build:
     wix build guaitiq-agent.wxs -arch x64 -out bin/guaitiq-agent.msi \
-        -d AgentExe=bin/guaitiq-agent.exe [-d AgentIco=bin/guaitiq-agent.ico]
+        -ext WixToolset.Util.wixext \
+        -d AgentExe=bin/guaitiq-agent.exe [-d AgentIco=assets/guaitiq-agent.ico]
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package
     Name="Guaitiq Agent"
@@ -24,32 +26,30 @@
     <MediaTemplate EmbedCab="yes" />
 
     <!-- ── Actualización mayor ────────────────────────────────────────────── -->
-    <!-- Desinstala la versión anterior antes de instalar la nueva.          -->
-    <!-- La CA CA_NotifyUninstall se ejecuta durante la desinstalación de    -->
-    <!-- la versión antigua; en ese momento el marcador "upgrade" indica al  -->
-    <!-- servidor que no genere una alerta de desinstalación real.           -->
+    <!-- Desinstala la versión anterior antes de instalar la nueva.           -->
+    <!-- CA_NotifyUninstall_Upgrade se ejecuta durante la desinstalación de   -->
+    <!-- la versión antigua cuando UPGRADINGPRODUCTCODE está establecido.     -->
     <MajorUpgrade
       DowngradeErrorMessage="Ya hay instalada una versión más reciente de Guaitiq Agent."
       Schedule="afterInstallInitialize" />
 
     <!-- ── Propiedades ────────────────────────────────────────────────────── -->
-    <!-- TOKEN: oculto en logs de msiexec. Pasar con TOKEN=… en la línea de  -->
-    <!-- comando. Si está vacío, el agente se instala sin alta (útil para    -->
-    <!-- pruebas de la parte 2).                                              -->
+    <!-- TOKEN: oculto en logs de msiexec. Pasar con TOKEN=... en la CLI.    -->
+    <!-- Si está vacío, el agente se instala sin alta; arranca en modo        -->
+    <!-- pendiente y espera a que aparezca config.json (creado después vía    -->
+    <!-- reinstalación con TOKEN o alta manual con 'enroll').                 -->
     <Property Id="TOKEN"  Hidden="yes" />
 
     <!-- SERVER: valor por defecto para pruebas locales.                     -->
-    <!-- Sobrescribible con SERVER=… en la línea de comando.                 -->
+    <!-- Sobrescribible con SERVER=... en la línea de comando.               -->
     <Property Id="SERVER" Value="http://192.168.1.51:3000" />
 
-    <!-- Propiedades para pasar datos a las custom actions diferidas         -->
-    <!-- (el agente lee el valor de la propiedad que tiene el mismo nombre   -->
-    <!-- que la CA via CustomActionData).                                     -->
+    <!-- Propiedad para pasar TOKEN a la CA diferida CA_Enroll.             -->
     <!-- Hidden impide que el TOKEN aparezca en los logs de msiexec /l*v.   -->
     <Property Id="CA_Enroll" Hidden="yes" />
 
     <!-- ── Icono (opcional) ───────────────────────────────────────────────── -->
-    <!-- Solo se usa si se pasa -d AgentIco=… al build.                      -->
+    <!-- Solo se usa si se pasa -d AgentIco=... al build.                     -->
 
     <!-- ── Directorios ───────────────────────────────────────────────────── -->
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -57,10 +57,51 @@
 
         <Component Id="AgentExeComponent"
                    Guid="B1C2D3E4-F5A6-7890-BCDE-F12345678901">
-          <!-- Source se pasa con -d AgentExe=ruta en el comando wix build -->
+
+          <!-- Ejecutable del agente -->
           <File Id="AgentExeFile"
                 Source="$(var.AgentExe)"
                 KeyPath="yes" />
+
+          <!-- ── Servicio: registro en el SCM ──────────────────────────── -->
+          <!-- Inicio automático (retrasado vía util:ServiceConfig).        -->
+          <!-- El rollback lo gestiona el motor MSI automáticamente.        -->
+          <ServiceInstall
+            Id="GuaitiqAgentSvc"
+            Name="GuaitiqAgent"
+            DisplayName="Guaitiq Agent"
+            Description="Monitorizacion remota de equipos Windows"
+            Type="ownProcess"
+            Start="auto"
+            ErrorControl="normal"
+            Account="LocalSystem" />
+
+          <!-- ── Servicio: control de ciclo de vida ─────────────────────── -->
+          <!-- Start="install": arranca al instalar.                         -->
+          <!-- Stop="both": para en instalación (upgrade) y en desinstalación. -->
+          <!-- Remove="uninstall": elimina del SCM al desinstalar.           -->
+          <!-- Wait="yes": espera a SERVICE_RUNNING / SERVICE_STOPPED.       -->
+          <ServiceControl
+            Id="GuaitiqAgentCtrl"
+            Name="GuaitiqAgent"
+            Start="install"
+            Stop="both"
+            Remove="uninstall"
+            Wait="yes" />
+
+          <!-- ── Servicio: inicio retrasado y política de recuperación ───── -->
+          <!-- Inicio automático retrasado (arranca tras los servicios base). -->
+          <!-- Reinicia a los 60 s en el 1.º, 2.º y sucesivos fallos.        -->
+          <!-- El preshutdown timeout (15 000 ms) lo configura el propio     -->
+          <!-- servicio en su primer arranque via ChangeServiceConfig2.       -->
+          <util:ServiceConfig
+            ServiceName="GuaitiqAgent"
+            FirstFailureActionType="restart"
+            SecondFailureActionType="restart"
+            ThirdFailureActionType="restart"
+            RestartServiceDelayInSeconds="60"
+            ResetPeriodInDays="1" />
+
         </Component>
 
       </Directory>
@@ -73,46 +114,30 @@
 
     <!-- ══════════════════════════════════════════════════════════════════════
          CUSTOM ACTIONS
-         Todas son diferidas (Execute="deferred") e Impersonate="no" para
-         que corran con privilegios del sistema (el instalador ya requiere
-         elevación). El agente también verifica IsElevated() internamente.
+         Solo quedan dos CAs de negocio; el ciclo de vida del servicio lo
+         gestiona el motor MSI a través de ServiceInstall y ServiceControl.
+
+         Ambas CAs son diferidas e Impersonate="no" para ejecutar como SYSTEM:
+         - La credencial se cifra con DPAPI en ambito de maquina (SYSTEM puede leerla).
+         - El servicio corre como LocalSystem.
          ══════════════════════════════════════════════════════════════════════ -->
 
     <!-- ── Enroll: preparar command data en la secuencia inmediata ─────────── -->
-    <!-- Establece la propiedad CA_Enroll (marcada Hidden arriba) con la     -->
-    <!-- línea de comando completa. El valor de TOKEN se expande aquí, en    -->
-    <!-- la fase inmediata, donde las propiedades de sesión son accesibles.  -->
-    <!-- La CA diferida CA_Enroll lee su CustomActionData desde esta propiedad. -->
+    <!-- Establece CA_Enroll (Hidden) con la línea de comando completa.       -->
+    <!-- TOKEN se expande aquí, en la fase inmediata, donde las propiedades   -->
+    <!-- de sesión son accesibles. La CA diferida lo lee via CustomActionData. -->
     <CustomAction Id="SetCA_Enroll"
                   Property="CA_Enroll"
                   Value="enroll --server [SERVER] --token [TOKEN] --force"
                   Execute="immediate" />
 
-    <!-- ── Instalar el servicio ───────────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe service install                                    -->
-    <!-- Registra el servicio en el SCM con inicio retrasado y recuperación. -->
-    <CustomAction Id="CA_ServiceInstall"
-                  FileRef="AgentExeFile"
-                  ExeCommand="service install"
-                  Execute="deferred"
-                  Return="check"
-                  Impersonate="no" />
-
-    <!-- Rollback de CA_ServiceInstall: quita el servicio del SCM si la     -->
-    <!-- instalacion falla despues de que el servicio fue registrado.       -->
-    <!-- service uninstall espera hasta 10 s a que el servicio se detenga. -->
-    <CustomAction Id="CA_ServiceInstall_Rollback"
-                  FileRef="AgentExeFile"
-                  ExeCommand="service uninstall"
-                  Execute="rollback"
-                  Return="ignore"
-                  Impersonate="no" />
-
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe enroll -server [SERVER] -token [TOKEN] -force     -->
-    <!-- HideTarget oculta el comando (y por tanto el TOKEN) en los logs.    -->
-    <!-- Return="ignore": un fallo de red no debe tumbar la instalacion;    -->
-    <!-- el servicio arranca en modo pendiente y reintenta cuando hay red.  -->
+    <!-- guaitiq-agent.exe enroll -server [SERVER] -token [TOKEN] -force      -->
+    <!-- Con -force sobreescribe la credencial existente; garantiza un alta   -->
+    <!-- nueva en reinstalaciones con TOKEN (evita credencial obsoleta/410).  -->
+    <!-- HideTarget oculta el TOKEN en los logs de msiexec.                  -->
+    <!-- Return="ignore": un fallo de red no tumba la instalacion; el servicio -->
+    <!-- arranca en modo pendiente y funciona en cuanto haya red.             -->
     <CustomAction Id="CA_Enroll"
                   FileRef="AgentExeFile"
                   ExeCommand="[CustomActionData]"
@@ -121,55 +146,25 @@
                   Impersonate="no"
                   HideTarget="yes" />
 
-    <!-- ── Iniciar el servicio ───────────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe service start                                      -->
-    <!-- Return="ignore": si el servicio no arranca, la instalacion continua.-->
-    <!-- Sin config el agente señala SERVICE_RUNNING y espera (pendingConfigSvc). -->
-    <CustomAction Id="CA_ServiceStart"
-                  FileRef="AgentExeFile"
-                  ExeCommand="service start"
-                  Execute="deferred"
-                  Return="ignore"
-                  Impersonate="no" />
-
-    <!-- Rollback de CA_ServiceStart: para el servicio si ya habia arrancado -->
-    <!-- al fallar una CA posterior. Return="ignore": puede estar ya parado. -->
-    <CustomAction Id="CA_ServiceStart_Rollback"
-                  FileRef="AgentExeFile"
-                  ExeCommand="service stop"
-                  Execute="rollback"
-                  Return="ignore"
-                  Impersonate="no" />
-
-    <!-- ── Notificar desinstalacion ────────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe notify-uninstall -reason manual                   -->
-    <!-- Escribe el marcador de desinstalacion y envia el evento al servidor. -->
-    <!-- Return="ignore" porque si el servidor no responde, se guarda en     -->
-    <!-- cache y no debe bloquear la desinstalacion.                         -->
-    <CustomAction Id="CA_NotifyUninstall"
+    <!-- ── Notificar desinstalacion manual ───────────────────────────────── -->
+    <!-- guaitiq-agent.exe notify-uninstall -reason manual                    -->
+    <!-- Se ejecuta en desinstalaciones manuales (no en actualizaciones).     -->
+    <CustomAction Id="CA_NotifyUninstall_Manual"
                   FileRef="AgentExeFile"
                   ExeCommand="notify-uninstall --reason manual"
                   Execute="deferred"
                   Return="ignore"
                   Impersonate="no" />
 
-    <!-- ── Detener el servicio ────────────────────────────────────────────── -->
-    <!-- guaitiq-agent.exe service stop                                       -->
-    <!-- Return="ignore" porque el servicio puede estar ya detenido.        -->
-    <CustomAction Id="CA_ServiceStop"
+    <!-- ── Notificar desinstalacion por actualizacion ───────────────────── -->
+    <!-- guaitiq-agent.exe notify-uninstall -reason upgrade                   -->
+    <!-- Se ejecuta cuando la version antigua se desinstala por MajorUpgrade. -->
+    <!-- El servidor no genera alerta de desinstalacion real en este caso.    -->
+    <CustomAction Id="CA_NotifyUninstall_Upgrade"
                   FileRef="AgentExeFile"
-                  ExeCommand="service stop"
+                  ExeCommand="notify-uninstall --reason upgrade"
                   Execute="deferred"
                   Return="ignore"
-                  Impersonate="no" />
-
-    <!-- ── Eliminar el servicio del SCM ──────────────────────────────────── -->
-    <!-- guaitiq-agent.exe service uninstall                                  -->
-    <CustomAction Id="CA_ServiceUninstall"
-                  FileRef="AgentExeFile"
-                  ExeCommand="service uninstall"
-                  Execute="deferred"
-                  Return="check"
                   Impersonate="no" />
 
     <!-- ══════════════════════════════════════════════════════════════════════
@@ -177,61 +172,37 @@
          ══════════════════════════════════════════════════════════════════════ -->
     <InstallExecuteSequence>
 
-      <!-- ── Preparar datos para CAs diferidas (fase inmediata) ───────────── -->
-      <!-- SetCA_Enroll solo cuando hay TOKEN. Debe ejecutarse antes de       -->
-      <!-- InstallFiles (que es cuando empiezan las CAs diferidas).          -->
+      <!-- ── Preparar datos para CA_Enroll (fase inmediata) ───────────────── -->
+      <!-- Debe ejecutarse antes de que InstallFinalize genere el script       -->
+      <!-- diferido. Solo cuando hay TOKEN en una instalacion nueva.           -->
       <Custom Action="SetCA_Enroll"
               After="InstallInitialize"
               Condition="NOT Installed AND TOKEN" />
 
-      <!-- ── Instalacion (solo en instalacion nueva, no en desinstalacion) ── -->
-      <!-- CA_ServiceInstall: despues de que el .exe este en su destino.     -->
-      <!-- El rollback se registra ANTES para que se ejecute si algo falla.  -->
-      <Custom Action="CA_ServiceInstall_Rollback"
-              Before="CA_ServiceInstall"
-              Condition="NOT Installed" />
-
-      <Custom Action="CA_ServiceInstall"
-              After="InstallFiles"
-              Condition="NOT Installed" />
-
-      <!-- CA_Enroll: despues de instalar el servicio, solo si hay TOKEN.    -->
+      <!-- ── Alta del equipo (CA diferida) ──────────────────────────────── -->
+      <!-- Despues de InstallServices (servicio registrado en SCM) y          -->
+      <!-- antes de StartServices (servicio aun no arrancado).                -->
+      <!-- Garantiza que config.json exista cuando el servicio arranca.       -->
       <Custom Action="CA_Enroll"
-              After="CA_ServiceInstall"
+              Before="StartServices"
               Condition="NOT Installed AND TOKEN" />
 
-      <!-- CA_ServiceStart: siempre despues del alta (con o sin TOKEN).      -->
-      <!-- Sin config el agente señala SERVICE_RUNNING y espera (pendingConfigSvc). -->
-      <Custom Action="CA_ServiceStart_Rollback"
-              Before="CA_ServiceStart"
-              Condition="NOT Installed" />
+      <!-- ── Notificar desinstalacion (CA diferida) ─────────────────────── -->
+      <!-- Antes de StopServices: el servicio aun esta en marcha y puede      -->
+      <!-- enviar el evento; ademas lee el marcador y omite service_stopped.  -->
+      <!-- El .exe aun existe (RemoveFiles no ha corrido).                    -->
+      <Custom Action="CA_NotifyUninstall_Manual"
+              Before="StopServices"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
-      <Custom Action="CA_ServiceStart"
-              After="CA_Enroll"
-              Condition="NOT Installed" />
-
-      <!-- ── Desinstalacion (REMOVE="ALL") ─────────────────────────────── -->
-      <!-- Orden: notificar - detener - desinstalar - RemoveFiles (exe borrado) -->
-      <!-- En upgrade (MajorUpgrade), estos pasos corren para la version    -->
-      <!-- antigua. La gestion del -reason upgrade se anade en la parte 4.  -->
-      <Custom Action="CA_NotifyUninstall"
-              Before="RemoveFiles"
-              Condition="REMOVE=&quot;ALL&quot;" />
-
-      <Custom Action="CA_ServiceStop"
-              After="CA_NotifyUninstall"
-              Condition="REMOVE=&quot;ALL&quot;" />
-
-      <Custom Action="CA_ServiceUninstall"
-              After="CA_ServiceStop"
-              Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="CA_NotifyUninstall_Upgrade"
+              Before="StopServices"
+              Condition="REMOVE=&quot;ALL&quot; AND UPGRADINGPRODUCTCODE" />
 
     </InstallExecuteSequence>
 
     <!--
-      TODO (parte 3): CA_CheckToken en modo silencioso
       TODO (parte 5): UI sequence (Bienvenida, T&C, Token, Instalar, Fin)
-      TODO (parte 4): notify-uninstall con detección de reason=upgrade
     -->
 
   </Package>

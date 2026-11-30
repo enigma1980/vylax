@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	golog "log"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
@@ -18,7 +19,7 @@ import (
 const (
 	pbtApmSuspend         = 0x0004 // PBT_APMSUSPEND: el sistema va a suspenderse
 	pbtApmResumeSuspend   = 0x0007 // PBT_APMRESUMESUSPEND: reanudación tras suspensión manual
-	pbtApmResumeAutomatic = 0x0012 // PBT_APMRESUMEAUTOMATIC: reanudación automática (inicio rápido, temporizador)
+	pbtApmResumeAutomatic = 0x0012 // PBT_APMRESUMEAUTOMATIC: reanudación automática
 )
 
 const (
@@ -28,16 +29,62 @@ const (
 )
 
 type guaitiqSvc struct {
+	agentVer string
+	// Inicializados de forma diferida por tryInit() al detectar config.json y credential.bin.
 	hc           *client.Client
 	cfg          *client.LocalConfig
 	log          *logger.Logger
-	agentVer     string
-	sched        *scheduler.Scheduler // asignado al inicio de Execute, antes del bucle de eventos
-	lastResumeAt time.Time            // para deduplicar PBT_APMRESUME* dentro de 60 s
+	sched        *scheduler.Scheduler
+	lastResumeAt time.Time
 }
 
-func (s *guaitiqSvc) Execute(args []string, r <-chan svc.ChangeRequest, status chan<- svc.Status) (svcSpecificEC bool, exitCode uint32) {
-	const accepted = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPreShutdown | svc.AcceptPowerEvent
+// tryInit intenta cargar config.json y credential.bin y construir el cliente HTTP.
+// Devuelve true solo si todos los componentes están listos. Es seguro llamarla
+// varias veces; si ya hay cliente HTTP inicializado devuelve true de inmediato.
+func (s *guaitiqSvc) tryInit() bool {
+	if s.hc != nil {
+		return true
+	}
+	cfg, err := client.LoadConfig()
+	if err != nil {
+		return false
+	}
+	secret, err := client.LoadCredential()
+	if err != nil {
+		return false
+	}
+	log, err := logger.New(client.LogFile)
+	if err != nil {
+		return false
+	}
+	hc, err := client.New(cfg.ServerURL, cfg.DeviceID, secret)
+	if err != nil {
+		return false
+	}
+	s.cfg = cfg
+	s.log = log
+	s.hc = hc
+	return true
+}
+
+// onFirstInit se llama una vez, cuando tryInit() tiene éxito por primera vez.
+func (s *guaitiqSvc) onFirstInit() {
+	// Redirigir log estándar de Go al archivo del agente.
+	golog.SetOutput(s.log.Writer())
+
+	// Limpiar marcador de actualización si existe.
+	if m := client.ReadUninstallMarker(); m != nil && m.Reason == "upgrade" {
+		client.DeleteUninstallMarker()
+		s.log.Printf("marcador de actualizacion eliminado; arrancando tras actualizacion")
+	}
+
+	// Configurar inicio retrasado y preshutdown timeout (no fatal).
+	ConfigureOnStartup()
+}
+
+func (s *guaitiqSvc) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	const fullAccepts = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPreShutdown | svc.AcceptPowerEvent
+	const minAccepts  = svc.AcceptStop | svc.AcceptShutdown
 
 	status <- svc.Status{State: svc.StartPending}
 
@@ -45,83 +92,132 @@ func (s *guaitiqSvc) Execute(args []string, r <-chan svc.ChangeRequest, status c
 	defer cancel()
 
 	done := make(chan struct{})
-	sched := scheduler.New(s.hc, s.cfg, s.log, s.agentVer, false)
-	// El handler del servicio (Execute) es el único que decide qué evento de
-	// parada se envía. El bucle Run no debe enviar nada al cancelar el contexto.
-	sched.DisableShutdownEvent()
-	// Guardar referencia antes del bucle para que el handler de POWEREVENT pueda usarla.
-	s.sched = sched
-	go func() {
-		defer close(done)
-		sched.Run(ctx)
-	}()
+	var schedStarted bool
 
-	status <- svc.Status{State: svc.Running, Accepts: accepted}
-	s.log.Printf("servicio en marcha (v%s)", s.agentVer)
+	startSched := func() {
+		sched := scheduler.New(s.hc, s.cfg, s.log, s.agentVer, false)
+		// El handler del servicio decide qué evento de parada se envía.
+		sched.DisableShutdownEvent()
+		s.sched = sched
+		schedStarted = true
+		go func() {
+			defer close(done)
+			sched.Run(ctx)
+		}()
+	}
 
-	for c := range r {
-		switch c.Cmd {
-		case svc.Interrogate:
-			status <- c.CurrentStatus
+	if s.tryInit() {
+		s.onFirstInit()
+		startSched()
+		status <- svc.Status{State: svc.Running, Accepts: fullAccepts}
+		s.log.Printf("servicio en marcha (v%s)", s.agentVer)
+	} else {
+		// Sin config todavía: señalar RUNNING y esperar a que aparezca.
+		status <- svc.Status{State: svc.Running, Accepts: minAccepts}
+	}
 
-		case svc.Stop:
-			status <- svc.Status{State: svc.StopPending, WaitHint: 12000}
-			// Solo enviar service_stopped si no forma parte de una desinstalación/actualización.
-			if m := client.ReadUninstallMarker(); m == nil {
-				s.log.Printf("STOP recibido (manual); enviando service_stopped")
-				sendEventWithTimeout(s.hc, s.agentVer, "service_stopped", nil, 10*time.Second, s.log)
-			} else {
-				s.log.Printf("STOP recibido (desinstalación reason=%s); omitiendo service_stopped", m.Reason)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+
+		case c, ok := <-r:
+			if !ok {
+				cancel()
+				if schedStarted {
+					<-done
+				}
+				return false, 0
 			}
-			cancel()
-			<-done
-			return false, 0
+			switch c.Cmd {
+			case svc.Interrogate:
+				status <- c.CurrentStatus
 
-		case svc.PreShutdown:
-			// Windows nos da 15 s configurados en SERVICE_CONFIG_PRESHUTDOWN_INFO.
-			status <- svc.Status{State: svc.StopPending, WaitHint: 15000}
-			s.log.Printf("PRESHUTDOWN recibido; enviando shutdown (máx 5 s)")
-			sendEventWithTimeout(s.hc, s.agentVer, "shutdown", nil, 5*time.Second, s.log)
-			cancel()
-			<-done
-			return false, 0
-
-		case svc.Shutdown:
-			// Sin tiempo para red; guardar en caché y salir de inmediato.
-			s.log.Printf("SHUTDOWN recibido; guardando en caché y saliendo")
-			saveEventToCache(s.agentVer, "shutdown")
-			cancel()
-			return false, 0
-
-		case svc.PowerEvent:
-			switch c.EventType {
-			case pbtApmSuspend:
-				// Envío rápido del evento suspend (máx 3 s) o caché si no hay red.
-				s.log.Printf("SUSPEND recibido; enviando evento suspend (máx 3 s)")
-				sendEventWithTimeout(s.hc, s.agentVer, "suspend", nil, 3*time.Second, s.log)
-			case pbtApmResumeSuspend, pbtApmResumeAutomatic:
-				// Windows envía los dos avisos de reanudación (tipo 7 y 18) con pocos
-				// segundos de diferencia. Solo procesamos el primero en cada ventana de 60 s.
-				if time.Since(s.lastResumeAt) < 60*time.Second {
-					s.log.Printf("RESUME tipo %d ignorado (deduplicado; último hace %s)",
-						c.EventType, time.Since(s.lastResumeAt).Round(time.Second))
-				} else {
-					s.lastResumeAt = time.Now()
-					s.log.Printf("RESUME recibido (tipo %d); notificando al scheduler", c.EventType)
-					if s.sched != nil {
-						s.sched.NotifyResume()
+			case svc.Stop:
+				status <- svc.Status{State: svc.StopPending, WaitHint: 12000}
+				if s.hc != nil {
+					if m := client.ReadUninstallMarker(); m == nil {
+						s.log.Printf("STOP recibido (manual); enviando service_stopped")
+						sendEventWithTimeout(s.hc, s.agentVer, "service_stopped", nil, 10*time.Second, s.log)
+					} else {
+						s.log.Printf("STOP recibido (desinstalacion reason=%s); omitiendo service_stopped", m.Reason)
 					}
 				}
+				cancel()
+				if schedStarted {
+					<-done
+				}
+				return false, 0
+
+			case svc.PreShutdown:
+				// Windows nos da 15 s configurados en SERVICE_CONFIG_PRESHUTDOWN_INFO.
+				status <- svc.Status{State: svc.StopPending, WaitHint: 15000}
+				if s.hc != nil {
+					s.log.Printf("PRESHUTDOWN recibido; enviando shutdown (max 5 s)")
+					sendEventWithTimeout(s.hc, s.agentVer, "shutdown", nil, 5*time.Second, s.log)
+				}
+				cancel()
+				if schedStarted {
+					<-done
+				}
+				return false, 0
+
+			case svc.Shutdown:
+				// Sin tiempo para red; guardar en caché y salir de inmediato.
+				if s.log != nil {
+					s.log.Printf("SHUTDOWN recibido; guardando en cache y saliendo")
+				}
+				saveEventToCache(s.agentVer, "shutdown")
+				cancel()
+				return false, 0
+
+			case svc.PowerEvent:
+				if s.sched != nil {
+					switch c.EventType {
+					case pbtApmSuspend:
+						s.log.Printf("SUSPEND recibido; enviando evento suspend (max 3 s)")
+						sendEventWithTimeout(s.hc, s.agentVer, "suspend", nil, 3*time.Second, s.log)
+					case pbtApmResumeSuspend, pbtApmResumeAutomatic:
+						if time.Since(s.lastResumeAt) < 60*time.Second {
+							s.log.Printf("RESUME tipo %d ignorado (deduplicado; ultimo hace %s)",
+								c.EventType, time.Since(s.lastResumeAt).Round(time.Second))
+						} else {
+							s.lastResumeAt = time.Now()
+							s.log.Printf("RESUME recibido (tipo %d); notificando al scheduler", c.EventType)
+							s.sched.NotifyResume()
+						}
+					}
+				}
+				status <- c.CurrentStatus
+
 			}
-			status <- c.CurrentStatus
+
+		case <-ticker.C:
+			// Comprobar si ha aparecido config.json (caso: instalación sin TOKEN).
+			if !schedStarted && s.tryInit() {
+				s.onFirstInit()
+				startSched()
+				status <- svc.Status{State: svc.Running, Accepts: fullAccepts}
+				s.log.Printf("config detectada; servicio en marcha (v%s)", s.agentVer)
+			}
+
+		case <-done:
+			// El scheduler ha terminado por sí solo (p. ej. el servidor devolvió 410).
+			if s.log != nil {
+				s.log.Printf("ATENCION: el scheduler ha parado. " +
+					"Si el servidor respondio 410, este equipo ha sido eliminado del panel. " +
+					"Reinstala el agente con TOKEN para volver a registrarlo.")
+			}
+			return false, 0
+
 		}
 	}
-	return false, 0
 }
 
 // RunAsService arranca el bucle del agente como servicio de Windows.
-func RunAsService(hc *client.Client, cfg *client.LocalConfig, log *logger.Logger, ver string) error {
-	return svc.Run(ServiceName, &guaitiqSvc{hc: hc, cfg: cfg, log: log, agentVer: ver})
+func RunAsService(agentVer string) error {
+	return svc.Run(ServiceName, &guaitiqSvc{agentVer: agentVer})
 }
 
 // sendEventWithTimeout envía un evento con timeout; si falla lo guarda en caché.
@@ -139,11 +235,11 @@ func sendEventWithTimeout(hc *client.Client, agentVer, eventName string, data ma
 	select {
 	case r := <-ch:
 		if r.outcome.Result != client.SendOK {
-			log.Printf("evento '%s' no enviado (%v); guardado en caché", eventName, r.err)
+			log.Printf("evento '%s' no enviado (%v); guardado en cache", eventName, r.err)
 			_ = client.SaveToCache(env, 10)
 		}
 	case <-time.After(timeout):
-		log.Printf("timeout enviando '%s'; guardado en caché", eventName)
+		log.Printf("timeout enviando '%s'; guardado en cache", eventName)
 		_ = client.SaveToCache(env, 10)
 	}
 }
