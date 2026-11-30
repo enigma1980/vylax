@@ -29,7 +29,13 @@
     <!-- Desinstala la versión anterior antes de instalar la nueva.           -->
     <!-- CA_NotifyUninstall_Upgrade se ejecuta durante la desinstalación de   -->
     <!-- la versión antigua cuando UPGRADINGPRODUCTCODE está establecido.     -->
+    <!-- AllowSameVersionUpgrades: si el ProductCode cambia entre builds con     -->
+    <!-- la misma Version (0.1.0), la instalación nueva sustituye a la antigua  -->
+    <!-- en vez de convivir con ella. Genera advertencia ICE61 (esperada).      -->
+    <!-- UPGRADINGPRODUCTCODE se establece durante la desinstalacion, por lo    -->
+    <!-- que CA_NotifyUninstall_Upgrade envia reason=upgrade (no manual).       -->
     <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="Ya hay instalada una versión más reciente de Guaitiq Agent."
       Schedule="afterInstallInitialize" />
 
