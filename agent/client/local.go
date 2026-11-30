@@ -73,6 +73,27 @@ func IsElevated() bool {
 	return token.IsElevated()
 }
 
+// IsSystem devuelve true si el proceso corre como NT AUTHORITY\SYSTEM (SID S-1-5-18).
+// Los custom actions diferidos del MSI con Impersonate="no" corren como SYSTEM;
+// token.IsElevated() devuelve false para SYSTEM porque UAC no aplica a cuentas
+// de servicio, pero SYSTEM tiene privilegios suficientes para todo lo que hace el agente.
+func IsSystem() bool {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token); err != nil {
+		return false
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return false
+	}
+	systemSID, err := windows.StringToSid("S-1-5-18")
+	if err != nil {
+		return false
+	}
+	return windows.EqualSid(user.User.Sid, systemSID)
+}
+
 // --- Gestión del directorio de datos ---
 
 // SetupDataDir crea C:\ProgramData\Guaitiq con ACL restrictiva:

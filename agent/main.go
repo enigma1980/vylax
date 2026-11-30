@@ -153,11 +153,28 @@ func cmdRun(args []string) {
 
 // ---- subcomando: enroll ----
 
+// enrollLog escribe una línea de diagnóstico en C:\Windows\Temp\guaitiq-enroll.log.
+// No escribe el TOKEN ni ningún dato sensible. Falla silenciosamente si no puede abrir el archivo.
+func enrollLog(msg string) {
+	f, err := os.OpenFile(`C:\Windows\Temp\guaitiq-enroll.log`, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s  %s\n", time.Now().Format("2006/01/02 15:04:05"), msg)
+}
+
 func cmdEnroll(args []string) {
-	if !client.IsElevated() {
+	enrollLog("enroll: inicio")
+
+	// SYSTEM (custom action MSI diferida con Impersonate=no) tiene privilegios
+	// suficientes aunque IsElevated() devuelva false (UAC no aplica a SYSTEM).
+	if !client.IsElevated() && !client.IsSystem() {
+		enrollLog("enroll: ERROR proceso no elevado")
 		fmt.Fprintln(os.Stderr, "Guaitiq Agent necesita ejecutarse como administrador.")
 		os.Exit(1)
 	}
+	enrollLog("enroll: privilegios OK")
 
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	server := fs.String("server", "", "URL base del servidor (ej: https://guaitiq.example.com)")
@@ -166,22 +183,28 @@ func cmdEnroll(args []string) {
 	_ = fs.Parse(args)
 
 	if *server == "" || *token == "" {
+		enrollLog("enroll: ERROR falta --server o --token")
 		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe enroll --server <url> --token <token>")
 		os.Exit(1)
 	}
+	enrollLog("enroll: server=" + *server)
 
 	if err := client.SetupDataDir(); err != nil {
+		enrollLog("enroll: ERROR SetupDataDir: " + err.Error())
 		fmt.Fprintln(os.Stderr, "error al crear directorio de datos:", err)
 		os.Exit(1)
 	}
+	enrollLog("enroll: directorio de datos OK")
 
 	if !*force && client.CredentialExists() {
-		fmt.Fprintln(os.Stderr, "este equipo ya estÃ¡ registrado.")
+		enrollLog("enroll: ERROR credencial existente (usa --force para sobrescribir)")
+		fmt.Fprintln(os.Stderr, "este equipo ya está registrado.")
 		fmt.Fprintln(os.Stderr, "Para volver a darlo de alta usa --force (sobrescribe la credencial actual):")
 		fmt.Fprintln(os.Stderr, "  guaitiq-agent.exe enroll --server <url> --token <token> --force")
 		os.Exit(1)
 	}
 
+	enrollLog("enroll: recopilando datos del equipo")
 	fmt.Println("recopilando datos del equipo...")
 	inv, _ := collector.CollectInventory()
 	hostname, _ := os.Hostname()
@@ -204,12 +227,15 @@ func cmdEnroll(args []string) {
 		DeviceTypeHint: detectDeviceType(inv.System.Chassis),
 	}
 
+	enrollLog("enroll: llamando a /v1/enroll en " + *server)
 	fmt.Printf("registrando en %s...\n", *server)
 	resp, err := client.Enroll(*server, enrollReq)
 	if err != nil {
+		enrollLog("enroll: ERROR /v1/enroll: " + err.Error())
 		fmt.Fprintln(os.Stderr, "error en el alta:", err)
 		os.Exit(1)
 	}
+	enrollLog("enroll: alta OK device_id=" + resp.DeviceID)
 
 	localCfg := &client.LocalConfig{
 		ServerURL:     *server,
@@ -217,13 +243,16 @@ func cmdEnroll(args []string) {
 		ConfigVersion: resp.Config.ConfigVersion,
 	}
 	if err := client.SaveConfig(localCfg); err != nil {
+		enrollLog("enroll: ERROR guardar config.json: " + err.Error())
 		fmt.Fprintln(os.Stderr, "error al guardar config.json:", err)
 		os.Exit(1)
 	}
 	if err := client.SaveCredential(resp.DeviceSecret); err != nil {
+		enrollLog("enroll: ERROR guardar credencial: " + err.Error())
 		fmt.Fprintln(os.Stderr, "error al guardar credencial:", err)
 		os.Exit(1)
 	}
+	enrollLog("enroll: credencial guardada OK")
 
 	fmt.Println("alta completada.")
 	fmt.Printf("  device_id: %s\n", resp.DeviceID)
