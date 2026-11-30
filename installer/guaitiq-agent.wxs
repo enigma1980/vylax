@@ -10,7 +10,8 @@
         -d AgentExe=bin/guaitiq-agent.exe [-d AgentIco=assets/guaitiq-agent.ico]
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
 
   <Package
     Name="Guaitiq Agent"
@@ -241,9 +242,128 @@
 
     </InstallExecuteSequence>
 
-    <!--
-      TODO (parte 5): UI sequence (Bienvenida, T&C, Token, Instalar, Fin)
-    -->
+    <!-- ══════════════════════════════════════════════════════════════════════
+         PARTE 5: INTERFAZ GRÁFICA (doble clic)
+         La instalación silenciosa (msiexec /qn) no pasa por estos diálogos.
+         ══════════════════════════════════════════════════════════════════════ -->
+
+    <!-- Propiedades para la comprobación de token en la UI -->
+    <Property Id="CHECK_MSG"        Value="Introduce el token de alta y pulsa Comprobar." />
+    <Property Id="CHECK_OK"         Secure="yes" />
+    <Property Id="CHECKED_TOKEN"    Secure="yes" />
+    <Property Id="CHECKED_SERVER"   Secure="yes" />
+    <Property Id="TERMS_VERSION"    Secure="yes" />
+
+    <!-- Imágenes de marca: WixVariable para los diálogos estándar de la extensión
+         (ExitDlg, ProgressDlg…); Binary propio para nuestros diálogos personalizados. -->
+    <WixVariable Id="WixUIBannerBmp"  Value="assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp"  Value="assets\background.bmp" />
+    <Binary Id="GuaitiqBackground" SourceFile="assets\background.bmp" />
+    <Binary Id="GuaitiqBanner"     SourceFile="assets\banner.bmp" />
+    <Binary Id="GuaitiqLicense"    SourceFile="terms\condiciones-v1.rtf" />
+
+    <!-- WixUI_InstallDir aporta ProgressDlg, ExitDlg, ErrorDlg, FilesInUse, etc.
+         NO redefinimos sus diálogos (causaría WIX0091); en su lugar redirigimos
+         el botón Siguiente de WelcomeDlg hacia nuestros diálogos propios. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLDIR" />
+
+    <UI>
+      <!-- Estilos de texto en blanco para los diálogos sobre fondo oscuro -->
+      <TextStyle Id="GuaitiqFont_White"
+                 FaceName="Tahoma" Size="12" Bold="yes"
+                 Red="255" Green="255" Blue="255" />
+      <TextStyle Id="GuaitiqFont_WhiteSmall"
+                 FaceName="Tahoma" Size="8"
+                 Red="255" Green="255" Blue="255" />
+
+      <!-- Redirigir el botón Siguiente de WelcomeDlg (incluido por WixUI_InstallDir)
+           hacia nuestra pantalla de condiciones. Order="3" > Order="2" del original,
+           así nuestro NewDialog gana al de LicenseAgreementDlg. -->
+      <Publish Dialog="WelcomeDlg" Control="Next"
+               Event="NewDialog" Value="GqTermsDlg"
+               Condition="1" Order="3" />
+
+      <!-- ── PANTALLA 2: CONDICIONES DE USO ────────────────────────────── -->
+      <!-- TERMS_VERSION="1" al marcar la casilla; Siguiente desactivado si no. -->
+      <Dialog Id="GqTermsDlg" Width="493" Height="312"
+              Title="[ProductName] — Instalación" NoMinimize="yes">
+
+        <Control Id="BannerBitmap" Type="Bitmap"
+                 X="0" Y="0" Width="493" Height="58"
+                 TabSkip="yes" Text="GuaitiqBanner" />
+        <Control Id="BannerLine" Type="Line"
+                 X="0" Y="58" Width="493" Height="0" />
+        <Control Id="Title" Type="Text"
+                 X="20" Y="10" Width="453" Height="20"
+                 Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Condiciones de uso y privacidad" />
+        <Control Id="Description" Type="Text"
+                 X="20" Y="30" Width="453" Height="18" Transparent="yes"
+                 Text="Lee y acepta las condiciones para continuar." />
+        <Control Id="AgreementText" Type="ScrollableText"
+                 X="20" Y="55" Width="453" Height="183"
+                 Sunken="yes" TabSkip="no"
+                 Text="GuaitiqLicense" />
+        <Control Id="AcceptCheckBox" Type="CheckBox"
+                 X="20" Y="244" Width="440" Height="17"
+                 Property="TERMS_VERSION" CheckBoxValue="1"
+                 Text="&amp;He leído y acepto las condiciones" />
+        <Control Id="BottomLine" Type="Line"
+                 X="0" Y="265" Width="493" Height="0" />
+        <Control Id="Back" Type="PushButton"
+                 X="230" Y="278" Width="80" Height="20" Text="&lt; Atrás">
+          <Publish Event="NewDialog" Value="WelcomeDlg" Condition="1" />
+        </Control>
+        <!-- Siguiente: desactivado hasta que se marque la casilla (TERMS_VERSION='1') -->
+        <Control Id="Next" Type="PushButton"
+                 X="320" Y="278" Width="80" Height="20"
+                 Default="yes" Text="Siguiente &gt;">
+          <Publish Event="Condition" Value="Disable" Condition="NOT TERMS_VERSION" />
+          <Publish Event="Condition" Value="Enable"  Condition="TERMS_VERSION = '1'" />
+          <Publish Event="NewDialog" Value="GqTokenDlg" Condition="TERMS_VERSION = '1'" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton"
+                 X="410" Y="278" Width="80" Height="20"
+                 Cancel="yes" Text="Cancelar">
+          <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
+        </Control>
+      </Dialog>
+
+      <!-- ── PANTALLA 3: TOKEN DE ALTA (stub — se completa en la parte 5b) ── -->
+      <!-- La custom action C# (DTF) se añade en el siguiente paso.             -->
+      <Dialog Id="GqTokenDlg" Width="493" Height="312"
+              Title="[ProductName] — Instalación" NoMinimize="yes">
+
+        <Control Id="BannerBitmap" Type="Bitmap"
+                 X="0" Y="0" Width="493" Height="58"
+                 TabSkip="yes" Text="GuaitiqBanner" />
+        <Control Id="BannerLine" Type="Line"
+                 X="0" Y="58" Width="493" Height="0" />
+        <Control Id="Title" Type="Text"
+                 X="20" Y="10" Width="453" Height="20"
+                 Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Token de alta" />
+        <Control Id="Description" Type="Text"
+                 X="20" Y="30" Width="453" Height="18" Transparent="yes"
+                 Text="Introduce el token de alta y pulsa Comprobar antes de instalar." />
+        <Control Id="BottomLine" Type="Line"
+                 X="0" Y="265" Width="493" Height="0" />
+        <Control Id="Back" Type="PushButton"
+                 X="219" Y="278" Width="80" Height="20" Text="&lt; Atrás">
+          <Publish Event="NewDialog" Value="GqTermsDlg" Condition="1" />
+        </Control>
+        <Control Id="Install" Type="PushButton"
+                 X="309" Y="278" Width="85" Height="20"
+                 Default="yes" Text="Instalar">
+          <Publish Event="EndDialog" Value="Return" Condition="1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton"
+                 X="404" Y="278" Width="80" Height="20"
+                 Cancel="yes" Text="Cancelar">
+          <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
+        </Control>
+      </Dialog>
+    </UI>
 
   </Package>
 </Wix>

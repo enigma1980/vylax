@@ -11,19 +11,62 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$root      = Split-Path $PSScriptRoot -Parent
-$agentDir  = Join-Path $root "agent"
-$binDir    = Join-Path $PSScriptRoot "bin"
-$agentExe  = Join-Path $binDir "guaitiq-agent.exe"
-$agentIco  = Join-Path $PSScriptRoot "assets\guaitiq-agent.ico"
-$msiOut    = Join-Path $binDir "guaitiq-agent.msi"
-$msiDest   = Join-Path $root "web\public\agent\guaitiq-agent.msi"
+$root       = Split-Path $PSScriptRoot -Parent
+$agentDir   = Join-Path $root "agent"
+$binDir     = Join-Path $PSScriptRoot "bin"
+$assetsDir  = Join-Path $PSScriptRoot "assets"
+$agentExe   = Join-Path $binDir "guaitiq-agent.exe"
+$agentIco   = Join-Path $PSScriptRoot "assets\guaitiq-agent.ico"
+$msiOut     = Join-Path $binDir "guaitiq-agent.msi"
+$msiDest    = Join-Path $root "web\public\agent\guaitiq-agent.msi"
 
-# Crear directorio de salida
-if (-not (Test-Path $binDir)) { New-Item -ItemType Directory -Path $binDir | Out-Null }
+# Crear directorios de salida
+if (-not (Test-Path $binDir))    { New-Item -ItemType Directory -Path $binDir    | Out-Null }
+if (-not (Test-Path $assetsDir)) { New-Item -ItemType Directory -Path $assetsDir | Out-Null }
 
 Push-Location $PSScriptRoot
 try {
+
+# ── 0. Generar imágenes de marca (banner.bmp y background.bmp) ───────────────
+Write-Host "Generando imágenes de marca..."
+Add-Type -AssemblyName System.Drawing
+$logoPng = Join-Path $root "docs\marca\guaitiq-logo-blanco.png"
+$bgColor = [System.Drawing.Color]::FromArgb(255, 7, 9, 28)
+
+function Save-BmpImage($bmp, $path) {
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+}
+
+$banner = New-Object System.Drawing.Bitmap 493, 58
+$g = [System.Drawing.Graphics]::FromImage($banner)
+$g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.Clear($bgColor)
+if (Test-Path $logoPng) {
+    $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoPng).Path)
+    $h = 36; $w = [int]($logo.Width * $h / $logo.Height)
+    $g.DrawImage($logo, 20, [int](($banner.Height - $h) / 2), $w, $h)
+    $logo.Dispose()
+}
+$g.Dispose()
+Save-BmpImage $banner (Join-Path $assetsDir "banner.bmp")
+$banner.Dispose()
+
+$background = New-Object System.Drawing.Bitmap 493, 312
+$g = [System.Drawing.Graphics]::FromImage($background)
+$g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.Clear($bgColor)
+if (Test-Path $logoPng) {
+    $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoPng).Path)
+    $w = 240; $h = [int]($logo.Height * $w / $logo.Width)
+    $g.DrawImage($logo, [int](($background.Width - $w) / 2), 80, $w, $h)
+    $logo.Dispose()
+}
+$g.Dispose()
+Save-BmpImage $background (Join-Path $assetsDir "background.bmp")
+$background.Dispose()
+Write-Host "Imágenes generadas."
 
 # ── 1. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
 Write-Host "Compilando agente..."
@@ -49,16 +92,12 @@ $wixArgs = @(
 )
 if (Test-Path $agentIco) { $wixArgs += @("-d", "AgentIco=$agentIco") }
 
-# Extensiones WiX
-# WixToolset.Util.wixext: obligatoria (util:ServiceConfig). Instalar con:
+# Extensiones WiX (ambas obligatorias desde la parte 5)
+# Instalar con:
 #   wix extension add WixToolset.Util.wixext/5.0.2
+#   wix extension add WixToolset.UI.wixext/5.0.2
 $wixArgs += @("-ext", "WixToolset.Util.wixext")
-
-# WixToolset.UI.wixext: opcional (parte 5). Si está instalada, incluirla.
-$installedExts = (& wix extension list) -join "`n"
-if ($installedExts -match "WixToolset\.UI\.wixext") {
-    $wixArgs += @("-ext", "WixToolset.UI.wixext")
-}
+$wixArgs += @("-ext", "WixToolset.UI.wixext")
 
 & wix @wixArgs
 if ($LASTEXITCODE -ne 0) { throw "Error generando el MSI." }
