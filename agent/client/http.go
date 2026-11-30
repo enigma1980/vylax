@@ -197,6 +197,9 @@ func CheckToken(serverURL, token string) (*CheckTokenResult, time.Duration, erro
 	}
 }
 
+// ErrEnroll401 indica que el token de alta es invalido o esta revocado (401).
+var ErrEnroll401 = fmt.Errorf("token de alta invalido o revocado (401)")
+
 // Enroll hace POST /v1/enroll sin autenticación de dispositivo.
 func Enroll(serverURL string, body *report.EnrollRequest) (*report.EnrollResponse, error) {
 	if err := validateURL(serverURL); err != nil {
@@ -217,6 +220,9 @@ func Enroll(serverURL string, body *report.EnrollRequest) (*report.EnrollRespons
 		return nil, fmt.Errorf("POST /v1/enroll: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrEnroll401
+	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("enroll: estado %d: %s", resp.StatusCode, b)

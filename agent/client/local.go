@@ -15,12 +15,13 @@ import (
 
 // Rutas del directorio de datos del agente.
 const (
-	DataDir         = `C:\ProgramData\Guaitiq`
-	ConfigFile      = `C:\ProgramData\Guaitiq\config.json`
-	CredFile        = `C:\ProgramData\Guaitiq\credential.bin`
-	CacheDir        = `C:\ProgramData\Guaitiq\cache`
-	InvalidCacheDir = `C:\ProgramData\Guaitiq\cache\invalid`
-	LogFile         = `C:\ProgramData\Guaitiq\guaitiq-agent.log`
+	DataDir            = `C:\ProgramData\Guaitiq`
+	ConfigFile         = `C:\ProgramData\Guaitiq\config.json`
+	CredFile           = `C:\ProgramData\Guaitiq\credential.bin`
+	PendingEnrollFile  = `C:\ProgramData\Guaitiq\pending-enroll.bin`
+	CacheDir           = `C:\ProgramData\Guaitiq\cache`
+	InvalidCacheDir    = `C:\ProgramData\Guaitiq\cache\invalid`
+	LogFile            = `C:\ProgramData\Guaitiq\guaitiq-agent.log`
 )
 
 // LocalConfig almacena la configuración local persistente del agente.
@@ -342,4 +343,16 @@ func LoadCredential() (string, error) {
 		return "", err
 	}
 	return string(plain), nil
+}
+
+// DetectDeviceType devuelve "laptop", "server" o "desktop" a partir del chassis SMBIOS.
+func DetectDeviceType(chassis string) string {
+	switch strings.ToLower(chassis) {
+	case "laptop", "notebook", "portable", "sub-notebook", "tablet", "convertible", "detachable":
+		return "laptop"
+	case "server", "main-server-chassis", "rack-mount-chassis", "tower", "blade", "blade-enclosure":
+		return "server"
+	default:
+		return "desktop"
+	}
 }

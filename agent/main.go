@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -298,7 +297,7 @@ func cmdEnroll(args []string) {
 			Build:   inv.OS.Build,
 			Arch:    runtime.GOARCH,
 		},
-		DeviceTypeHint: detectDeviceType(inv.System.Chassis),
+		DeviceTypeHint: client.DetectDeviceType(inv.System.Chassis),
 	}
 
 	diagLogf("enroll: llamando a /v1/enroll en %s", *server)
@@ -306,6 +305,17 @@ func cmdEnroll(args []string) {
 	resp, err := client.Enroll(*server, enrollReq)
 	if err != nil {
 		diagLogf("enroll: ERROR /v1/enroll: %v", err)
+		// Guardar alta pendiente para que el servicio la reintente al arrancar.
+		// Solo si el token es valido (error de red, no 401).
+		if err != client.ErrEnroll401 {
+			if perr := client.SavePendingEnroll(*token, *server); perr != nil {
+				diagLogf("enroll: ERROR guardar alta pendiente: %v", perr)
+			} else {
+				diagLogf("enroll: alta pendiente guardada (servicio reintentara)")
+			}
+			fmt.Fprintln(os.Stderr, "ADVERTENCIA: alta no completada (sin conexion). El servicio reintentara al arrancar.")
+			os.Exit(0)
+		}
 		fmt.Fprintln(os.Stderr, "error en el alta:", err)
 		os.Exit(1)
 	}
@@ -328,12 +338,11 @@ func cmdEnroll(args []string) {
 	}
 	diagLogf("enroll: credencial guardada OK")
 
-	// Limpiar caché y marcador de instalaciones anteriores.
-	// Sin esto, un evento "uninstall" guardado en caché se reenviaría al arrancar
-	// el servicio y volvería a marcar el equipo como desinstalado en el servidor.
+	// Limpiar cache, marcador y alta pendiente de instalaciones anteriores.
 	client.ClearCache()
 	client.DeleteUninstallMarker()
-	diagLogf("enroll: cache y marcador limpiados")
+	client.DeletePendingEnroll()
+	diagLogf("enroll: cache, marcador y alta pendiente limpiados")
 
 	fmt.Println("alta completada.")
 	fmt.Printf("  device_id: %s\n", resp.DeviceID)
@@ -572,15 +581,4 @@ func cmdDump(args []string) {
 }
 
 // ---- helpers ----
-
-func detectDeviceType(chassis string) string {
-	switch strings.ToLower(chassis) {
-	case "laptop", "notebook", "portable", "sub-notebook", "tablet", "convertible", "detachable":
-		return "laptop"
-	case "server", "main-server-chassis", "rack-mount-chassis", "tower", "blade", "blade-enclosure":
-		return "server"
-	default:
-		return "desktop"
-	}
-}
 

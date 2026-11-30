@@ -4,12 +4,16 @@ package service
 
 import (
 	"context"
+	"errors"
 	golog "log"
+	"os"
+	"runtime"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
 
 	"github.com/enigma1980/vylax/agent/client"
+	"github.com/enigma1980/vylax/agent/collector"
 	"github.com/enigma1980/vylax/agent/logger"
 	"github.com/enigma1980/vylax/agent/report"
 	"github.com/enigma1980/vylax/agent/scheduler"
@@ -36,14 +40,22 @@ type guaitiqSvc struct {
 	log          *logger.Logger
 	sched        *scheduler.Scheduler
 	lastResumeAt time.Time
+	// Control de reintentos de alta pendiente.
+	nextEnrollRetry  time.Time
+	enrollRetryCount int
 }
 
 // tryInit intenta cargar config.json y credential.bin y construir el cliente HTTP.
 // Devuelve true solo si todos los componentes están listos. Es seguro llamarla
 // varias veces; si ya hay cliente HTTP inicializado devuelve true de inmediato.
+// Si existe un alta pendiente, NO usa credenciales antiguas.
 func (s *guaitiqSvc) tryInit() bool {
 	if s.hc != nil {
 		return true
+	}
+	// Alta pendiente: no usar credenciales viejas que pueden estar revocadas.
+	if client.HasPendingEnroll() {
+		return false
 	}
 	cfg, err := client.LoadConfig()
 	if err != nil {
@@ -65,6 +77,104 @@ func (s *guaitiqSvc) tryInit() bool {
 	s.log = log
 	s.hc = hc
 	return true
+}
+
+// tryPendingEnroll intenta completar un alta pendiente.
+// Devuelve true si el alta se completo correctamente.
+func (s *guaitiqSvc) tryPendingEnroll() bool {
+	pe, err := client.LoadPendingEnroll()
+	if err != nil {
+		// Archivo corrupto o borrado externamente.
+		client.DeletePendingEnroll()
+		return false
+	}
+
+	// Abrir log si aun no esta abierto.
+	if s.log == nil {
+		if l, err2 := logger.New(client.LogFile); err2 == nil {
+			s.log = l
+		}
+	}
+	if s.log != nil {
+		s.log.Printf("alta pendiente: intento %d servidor=%s", s.enrollRetryCount+1, pe.Server)
+	}
+
+	inv, _ := collector.CollectInventory()
+	hostname, _ := os.Hostname()
+
+	enrollReq := &report.EnrollRequest{
+		SchemaVersion:   1,
+		EnrollmentToken: pe.Token,
+		AgentVersion:    s.agentVer,
+		HardwareID: report.HardwareID{
+			SMBIOSuuid:   inv.System.SMBIOSuuid,
+			SerialNumber: inv.System.SerialNumber,
+		},
+		Hostname: hostname,
+		OS: report.EnrollOS{
+			Name:    inv.OS.Name,
+			Version: inv.OS.Version,
+			Build:   inv.OS.Build,
+			Arch:    runtime.GOARCH,
+		},
+		DeviceTypeHint: client.DetectDeviceType(inv.System.Chassis),
+	}
+
+	resp, err := client.Enroll(pe.Server, enrollReq)
+	if err != nil {
+		if errors.Is(err, client.ErrEnroll401) {
+			if s.log != nil {
+				s.log.Printf("alta pendiente: token invalido o revocado; cancelando reintentos")
+			}
+			client.DeletePendingEnroll()
+			return false
+		}
+		if s.log != nil {
+			s.log.Printf("alta pendiente: sin conexion (%T); proximo intento en %s",
+				err, s.nextEnrollRetryDelay())
+		}
+		return false
+	}
+
+	// Alta completada.
+	localCfg := &client.LocalConfig{
+		ServerURL:     pe.Server,
+		DeviceID:      resp.DeviceID,
+		ConfigVersion: resp.Config.ConfigVersion,
+	}
+	_ = client.SaveConfig(localCfg)
+	_ = client.SaveCredential(resp.DeviceSecret)
+	client.ClearCache()
+	client.DeleteUninstallMarker()
+	client.DeletePendingEnroll()
+	s.enrollRetryCount = 0
+	if s.log != nil {
+		s.log.Printf("alta pendiente completada (device_id=%s)", resp.DeviceID)
+	}
+	return true
+}
+
+// nextEnrollRetryDelay calcula el intervalo de espera para el proximo reintento
+// usando retroceso exponencial: 1, 2, 4, 8, 16, 30 minutos (maximo 30).
+func (s *guaitiqSvc) nextEnrollRetryDelay() time.Duration {
+	n := s.enrollRetryCount
+	if n < 1 {
+		n = 1
+	}
+	if n > 5 {
+		n = 5
+	}
+	return time.Duration(1<<uint(n-1)) * time.Minute
+}
+
+// scheduleNextEnrollRetry incrementa el contador y fija la hora del proximo intento.
+func (s *guaitiqSvc) scheduleNextEnrollRetry() {
+	s.enrollRetryCount++
+	delay := s.nextEnrollRetryDelay()
+	if delay > 30*time.Minute {
+		delay = 30 * time.Minute
+	}
+	s.nextEnrollRetry = time.Now().Add(delay)
 }
 
 // onFirstInit se llama una vez, cuando tryInit() tiene éxito por primera vez.
@@ -194,12 +304,31 @@ func (s *guaitiqSvc) Execute(_ []string, r <-chan svc.ChangeRequest, status chan
 			}
 
 		case <-ticker.C:
-			// Comprobar si ha aparecido config.json (caso: instalación sin TOKEN).
-			if !schedStarted && s.tryInit() {
-				s.onFirstInit()
-				startSched()
-				status <- svc.Status{State: svc.Running, Accepts: fullAccepts}
-				s.log.Printf("config detectada; servicio en marcha (v%s)", s.agentVer)
+			if !schedStarted {
+				if client.HasPendingEnroll() {
+					// Reintentar alta pendiente con retroceso exponencial.
+					if time.Now().After(s.nextEnrollRetry) {
+						if s.tryPendingEnroll() {
+							// Alta completada: iniciar el scheduler.
+							if s.tryInit() {
+								s.onFirstInit()
+								startSched()
+								status <- svc.Status{State: svc.Running, Accepts: fullAccepts}
+								if s.log != nil {
+									s.log.Printf("servicio en marcha tras alta pendiente (v%s)", s.agentVer)
+								}
+							}
+						} else {
+							s.scheduleNextEnrollRetry()
+						}
+					}
+				} else if s.tryInit() {
+					// config.json aparecio (caso: instalacion sin TOKEN).
+					s.onFirstInit()
+					startSched()
+					status <- svc.Status{State: svc.Running, Accepts: fullAccepts}
+					s.log.Printf("config detectada; servicio en marcha (v%s)", s.agentVer)
+				}
 			}
 
 		case <-done:
