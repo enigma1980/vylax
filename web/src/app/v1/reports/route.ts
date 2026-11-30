@@ -243,7 +243,9 @@ async function processEvent(
   orgId: string,
   r: EventReport,
 ): Promise<void> {
-  await db
+  // Si el INSERT es un duplicado (mismo device+tipo+occurred_at ya existe),
+  // el evento ya fue procesado en su momento: saltar también el UPDATE de devices.
+  const inserted = await db
     .insert(agentEvents)
     .values({
       deviceId,
@@ -252,7 +254,10 @@ async function processEvent(
       occurredAt:     new Date(r.occurred_at),
       data:           r.data ?? null,
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: agentEvents.id });
+
+  if (inserted.length === 0) return;
 
   const eventData = r.data as { reason?: string } | undefined;
   if (r.event === 'uninstall' && eventData?.reason === 'manual') {

@@ -59,6 +59,16 @@ func DeleteCacheFile(path string) error {
 	return os.Remove(path)
 }
 
+// ClearCache elimina todos los archivos de caché normales (no invalid/).
+// Se llama tras un re-enroll para evitar que eventos de la instalación
+// anterior (p.ej. "uninstall") se reenvíen y anulen el nuevo estado del equipo.
+func ClearCache() {
+	files, _ := CacheFiles()
+	for _, f := range files {
+		_ = os.Remove(f)
+	}
+}
+
 // SaveInvalidDirect serializa env como JSON y lo guarda directamente en cache\invalid\.
 // Se usa cuando el servidor rechaza un envío en directo con 422: el sobre no mejorará
 // reintentando, así que se archiva en invalid/ sin pasar por la caché normal.

@@ -320,6 +320,13 @@ func cmdEnroll(args []string) {
 	}
 	diagLogf("enroll: credencial guardada OK")
 
+	// Limpiar caché y marcador de instalaciones anteriores.
+	// Sin esto, un evento "uninstall" guardado en caché se reenviaría al arrancar
+	// el servicio y volvería a marcar el equipo como desinstalado en el servidor.
+	client.ClearCache()
+	client.DeleteUninstallMarker()
+	diagLogf("enroll: cache y marcador limpiados")
+
 	fmt.Println("alta completada.")
 	fmt.Printf("  device_id: %s\n", resp.DeviceID)
 	fmt.Printf("  estado:    %s\n", resp.Status)
