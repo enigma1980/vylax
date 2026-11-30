@@ -84,16 +84,54 @@ func setPriority() {
 
 // ---- modo servicio ----
 
+// pendingConfigSvc se usa cuando el agente arranca sin config.json (p. ej.
+// justo tras instalar el MSI sin haber hecho el alta). Señala SERVICE_RUNNING
+// al SCM (así CA_ServiceStart no falla) y espera, comprobando cada 30 s, a
+// que aparezca config.json; cuando aparece, para limpiamente para que el SCM
+// relance el proceso con la configuración completa.
+type pendingConfigSvc struct{}
+
+func (s *pendingConfigSvc) Execute(_ []string, r <-chan winsvc.ChangeRequest, status chan<- winsvc.Status) (bool, uint32) {
+	const accepts = winsvc.AcceptStop | winsvc.AcceptShutdown
+	status <- winsvc.Status{State: winsvc.StartPending}
+	status <- winsvc.Status{State: winsvc.Running, Accepts: accepts}
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case c, ok := <-r:
+			if !ok {
+				return false, 0
+			}
+			switch c.Cmd {
+			case winsvc.Stop, winsvc.Shutdown:
+				status <- winsvc.Status{State: winsvc.StopPending}
+				return false, 0
+			case winsvc.Interrogate:
+				status <- c.CurrentStatus
+			}
+		case <-ticker.C:
+			if _, err := client.LoadConfig(); err == nil {
+				// config.json ya existe; parar para que el SCM relance con ella.
+				status <- winsvc.Status{State: winsvc.StopPending}
+				return false, 0
+			}
+		}
+	}
+}
+
 func runAsWindowsService() {
 	setPriority()
 
 	cfg, err := client.LoadConfig()
 	if err != nil {
-		// No estÃ¡ registrado; el SCM verÃ¡ la salida limpia y reintentarÃ¡ segÃºn la polÃ­tica.
+		// Sin config aun: señalar SERVICE_RUNNING y esperar a que aparezca.
+		_ = winsvc.Run(service.ServiceName, &pendingConfigSvc{})
 		return
 	}
 	secret, err := client.LoadCredential()
 	if err != nil {
+		_ = winsvc.Run(service.ServiceName, &pendingConfigSvc{})
 		return
 	}
 	log, err := logger.New(client.LogFile)

@@ -98,25 +98,47 @@
                   Return="check"
                   Impersonate="no" />
 
+    <!-- Rollback de CA_ServiceInstall: quita el servicio del SCM si la     -->
+    <!-- instalacion falla despues de que el servicio fue registrado.       -->
+    <!-- service uninstall espera hasta 10 s a que el servicio se detenga. -->
+    <CustomAction Id="CA_ServiceInstall_Rollback"
+                  FileRef="AgentExeFile"
+                  ExeCommand="service uninstall"
+                  Execute="rollback"
+                  Return="ignore"
+                  Impersonate="no" />
+
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
     <!-- guaitiq-agent.exe enroll -server [SERVER] -token [TOKEN] -force     -->
     <!-- HideTarget oculta el comando (y por tanto el TOKEN) en los logs.    -->
-    <!-- Solo se ejecuta si TOKEN no esta vacio.                             -->
+    <!-- Return="ignore": un fallo de red no debe tumbar la instalacion;    -->
+    <!-- el servicio arranca en modo pendiente y reintenta cuando hay red.  -->
     <CustomAction Id="CA_Enroll"
                   FileRef="AgentExeFile"
                   ExeCommand="[CustomActionData]"
                   Execute="deferred"
-                  Return="check"
+                  Return="ignore"
                   Impersonate="no"
                   HideTarget="yes" />
 
     <!-- ── Iniciar el servicio ───────────────────────────────────────────── -->
     <!-- guaitiq-agent.exe service start                                      -->
+    <!-- Return="ignore": si el servicio no arranca, la instalacion continua.-->
+    <!-- Sin config el agente señala SERVICE_RUNNING y espera (pendingConfigSvc). -->
     <CustomAction Id="CA_ServiceStart"
                   FileRef="AgentExeFile"
                   ExeCommand="service start"
                   Execute="deferred"
-                  Return="check"
+                  Return="ignore"
+                  Impersonate="no" />
+
+    <!-- Rollback de CA_ServiceStart: para el servicio si ya habia arrancado -->
+    <!-- al fallar una CA posterior. Return="ignore": puede estar ya parado. -->
+    <CustomAction Id="CA_ServiceStart_Rollback"
+                  FileRef="AgentExeFile"
+                  ExeCommand="service stop"
+                  Execute="rollback"
+                  Return="ignore"
                   Impersonate="no" />
 
     <!-- ── Notificar desinstalacion ────────────────────────────────────────── -->
@@ -164,6 +186,11 @@
 
       <!-- ── Instalacion (solo en instalacion nueva, no en desinstalacion) ── -->
       <!-- CA_ServiceInstall: despues de que el .exe este en su destino.     -->
+      <!-- El rollback se registra ANTES para que se ejecute si algo falla.  -->
+      <Custom Action="CA_ServiceInstall_Rollback"
+              Before="CA_ServiceInstall"
+              Condition="NOT Installed" />
+
       <Custom Action="CA_ServiceInstall"
               After="InstallFiles"
               Condition="NOT Installed" />
@@ -174,7 +201,11 @@
               Condition="NOT Installed AND TOKEN" />
 
       <!-- CA_ServiceStart: siempre despues del alta (con o sin TOKEN).      -->
-      <!-- Sin TOKEN el servicio arranca, ve que no hay config.json y sale.  -->
+      <!-- Sin config el agente señala SERVICE_RUNNING y espera (pendingConfigSvc). -->
+      <Custom Action="CA_ServiceStart_Rollback"
+              Before="CA_ServiceStart"
+              Condition="NOT Installed" />
+
       <Custom Action="CA_ServiceStart"
               After="CA_Enroll"
               Condition="NOT Installed" />

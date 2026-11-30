@@ -22,6 +22,9 @@ $msiDest   = Join-Path $root "web\public\agent\guaitiq-agent.msi"
 # Crear directorio de salida
 if (-not (Test-Path $binDir)) { New-Item -ItemType Directory -Path $binDir | Out-Null }
 
+Push-Location $PSScriptRoot
+try {
+
 # ── 1. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
 Write-Host "Compilando agente..."
 Set-Location $agentDir
@@ -70,3 +73,7 @@ Write-Host "MSI copiado a: $msiDest"
 Write-Host ""
 Write-Host "Build completado. Para instalar en modo silencioso:"
 Write-Host "  msiexec /i `"$msiOut`" TOKEN=<token> /qn"
+
+} finally {
+    Pop-Location
+}

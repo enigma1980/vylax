@@ -85,7 +85,8 @@ func Install(exePath string) error {
 	return nil
 }
 
-// Uninstall elimina el servicio. Debe estar detenido previamente.
+// Uninstall elimina el servicio. Si está en StopPending espera hasta 10 s
+// (útil durante el rollback del MSI, donde stop corre justo antes).
 func Uninstall() error {
 	m, err := mgr.Connect()
 	if err != nil {
@@ -99,9 +100,19 @@ func Uninstall() error {
 	}
 	defer s.Close()
 
-	st, err := s.Query()
-	if err == nil && st.State != svc.Stopped {
-		return fmt.Errorf("detÃ©n el servicio antes de desinstalarlo: guaitiq-agent.exe service stop")
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := s.Query()
+		if err != nil || st.State == svc.Stopped {
+			break
+		}
+		if st.State != svc.StopPending {
+			return fmt.Errorf("detén el servicio antes de desinstalarlo: guaitiq-agent.exe service stop")
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("tiempo agotado esperando que el servicio se detenga")
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 
 	return s.Delete()
