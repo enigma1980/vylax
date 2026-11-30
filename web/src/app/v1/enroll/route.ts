@@ -179,8 +179,8 @@ async function handleEnroll(
       organizationId: orgId,
     }).onConflictDoNothing();
 
-    // Registrar re-alta cuando la credencial estaba revocada
-    if (wasRevoked) {
+    // Registrar re-alta cuando el equipo fue desinstalado o la credencial estaba revocada
+    if (wasRevoked || existingDevice.status === 'uninstalled') {
       await db.insert(agentEvents).values({
         deviceId,
         organizationId: orgId,
