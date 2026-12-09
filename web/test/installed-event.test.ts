@@ -5,7 +5,7 @@
  */
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 
 import { reportEnvelopeSchema } from '../src/validators/reports.js';
 
@@ -88,7 +88,7 @@ const skip = !process.env.DATABASE_URL
 
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { eq, and } from 'drizzle-orm';
+import { eq, inArray, and } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import { closeDb } from '../src/db/index.js';
 
@@ -100,7 +100,12 @@ function sha256(s: string) { return createHash('sha256').update(s).digest('hex')
 describe('evento installed – almacenamiento en BD', { skip }, () => {
   let orgId    = '';
   let deviceId = '';
-  const cleanup = { events: [] as string[], devices: [] as string[], tokens: [] as string[], orgs: [] as string[] };
+  const cleanup = {
+    events:  [] as string[],
+    devices: [] as string[],
+    tokens:  [] as string[],
+    orgs:    [] as string[],
+  };
 
   before(async () => {
     const ts = Date.now();
@@ -113,24 +118,29 @@ describe('evento installed – almacenamiento en BD', { skip }, () => {
 
     const [token] = await db.insert(schema.enrollmentTokens).values({
       organizationId: orgId,
-      tokenHash: sha256(`tok-inst-${ts}`), tokenPrefix: `tok-inst-${ts}`.slice(0, 8),
-      label: 'inst-tok',
+      tokenHash:   sha256(`tok-inst-${ts}`),
+      tokenPrefix: `tok-inst-${ts}`.slice(0, 8),
+      label:       'inst-tok',
     }).returning();
     cleanup.tokens.push(token.id);
 
     const [dev] = await db.insert(schema.devices).values({
-      organizationId: orgId, hostname: 'test-install', status: 'online',
-      agentVersion: '0.1.0', enrolledAt: new Date(),
+      organizationId:    orgId,
+      hostname:          'test-install',
+      credentialHash:    sha256(`cred-inst-${ts}`),
+      agentVersion:      '0.1.0',
+      enrollmentTokenId: token.id,
+      enrolledAt:        new Date(),
     }).returning();
     deviceId = dev.id;
     cleanup.devices.push(dev.id);
   });
 
   after(async () => {
-    if (cleanup.events.length)  await db.delete(schema.agentEvents).where(eq(schema.agentEvents.id, cleanup.events[0] as never));
-    if (cleanup.devices.length) await db.delete(schema.devices).where(eq(schema.devices.id, cleanup.devices[0]));
-    if (cleanup.tokens.length)  await db.delete(schema.enrollmentTokens).where(eq(schema.enrollmentTokens.id, cleanup.tokens[0]));
-    if (cleanup.orgs.length)    await db.delete(schema.organizations).where(eq(schema.organizations.id, cleanup.orgs[0]));
+    if (cleanup.events.length)  await db.delete(schema.agentEvents).where(inArray(schema.agentEvents.id, cleanup.events));
+    if (cleanup.devices.length) await db.delete(schema.devices).where(inArray(schema.devices.id, cleanup.devices));
+    if (cleanup.tokens.length)  await db.delete(schema.enrollmentTokens).where(inArray(schema.enrollmentTokens.id, cleanup.tokens));
+    if (cleanup.orgs.length)    await db.delete(schema.organizations).where(inArray(schema.organizations.id, cleanup.orgs));
     await sql.end();
     await closeDb();
   });
