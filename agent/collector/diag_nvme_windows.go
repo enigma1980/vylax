@@ -110,18 +110,22 @@ func DiagNvme() {
 		}
 
 		variants := []variant{
-			// ── Intel RST ("IntelNvm", 0xF0002808) en \\.\ScsiN: ──
-			{"RST IDENTIFY_CTRL   v=1 pathId=addr tgt=0  NSID=0  CDW10=0x00000001", true, mkRst(1, 255, 0, 0x06, 0, 0x00000001)},
-			{"RST IDENTIFY_CTRL   v=1 pathId=addr tgt=addr NSID=0 CDW10=0x00000001", true, mkRst(1, 255, 255, 0x06, 0, 0x00000001)},
-			{"RST IDENTIFY_NS     v=1 pathId=addr tgt=0  NSID=1  CDW10=0x00000000", true, mkRst(1, 255, 0, 0x06, 1, 0x00000000)},
-			{"RST IDENTIFY_NS     v=1 pathId=addr tgt=0  NSID=0xFFFF CDW10=0x00000000", true, mkRst(1, 255, 0, 0x06, 0xFFFFFFFF, 0x00000000)},
-			{"RST GET_LOG_PAGE    v=1 pathId=addr tgt=0  NSID=ALL  NUMDL=0x7F", true, mkRst(1, 255, 0, 0x02, 0xFFFFFFFF, 0x007F0002)},
-			{"RST GET_LOG_PAGE    v=1 pathId=addr tgt=0  NSID=1    NUMDL=0x7F", true, mkRst(1, 255, 0, 0x02, 1, 0x007F0002)},
-			{"RST GET_LOG_PAGE    v=1 pathId=addr tgt=0  NSID=0    NUMDL=0x7F", true, mkRst(1, 255, 0, 0x02, 0, 0x007F0002)},
-			{"RST GET_LOG_PAGE    v=1 pathId=addr tgt=0  NSID=ALL  NUMDL=0x3FF(4K)", true, mkRst(1, 255, 0, 0x02, 0xFFFFFFFF, 0x03FF0002)},
-			{"RST IDENTIFY_CTRL   v=1 pathId=0   tgt=0  NSID=0  CDW10=0x00000001", true, mkRst(1, 0, 0, 0x06, 0, 0x00000001)},
+			// ── Secuencia EXACTA de CrystalDiskInfo (MIT, AtaSmart.cpp:8636-8712) ──
+			// DoIdentifyDeviceNVMeIntelRst: 1ª llamada IDENTIFY_NS (NSID=1,CNS=0=CDW10=0x0)
+			{"CDI#1 IDENTIFY_NS  NSID=1  CDW10=0x00000000 (DoIdent 1ª)", true, mkRst(1, 255, 0, 0x06, 1, 0x00000000)},
+			// DoIdentifyDeviceNVMeIntelRst: 2ª llamada IDENTIFY_CTRL (NSID=0,CNS=1=CDW10=0x1)
+			{"CDI#2 IDENTIFY_CTRL NSID=0 CDW10=0x00000001 (DoIdent 2ª)", true, mkRst(1, 255, 0, 0x06, 0, 0x00000001)},
+			// GetSmartAttributeNVMeIntelRst: GET_LOG_PAGE (NSID=ALL,LID=2,NUMD=0x7F)
+			{"CDI#3 GET_LOG_PAGE NSID=ALL CDW10=0x007F0002 (GetSmart)", true, mkRst(1, 255, 0, 0x02, 0xFFFFFFFF, 0x007F0002)},
+			// ── Variantes Intel RST adicionales ──
+			{"RST IDENTIFY_CTRL  v=1 pathId=addr NSID=0  CDW10=0x00000001", true, mkRst(1, 255, 0, 0x06, 0, 0x00000001)},
+			{"RST IDENTIFY_NS    v=1 pathId=addr NSID=0xFFFF CDW10=0x00000000", true, mkRst(1, 255, 0, 0x06, 0xFFFFFFFF, 0x00000000)},
+			{"RST GET_LOG_PAGE   v=1 pathId=addr NSID=1    NUMDL=0x7F", true, mkRst(1, 255, 0, 0x02, 1, 0x007F0002)},
+			{"RST GET_LOG_PAGE   v=1 pathId=addr NSID=0    NUMDL=0x7F", true, mkRst(1, 255, 0, 0x02, 0, 0x007F0002)},
+			{"RST GET_LOG_PAGE   v=1 pathId=addr NSID=ALL  NUMDL=0x3FF(4K)", true, mkRst(1, 255, 0, 0x02, 0xFFFFFFFF, 0x03FF0002)},
+			{"RST IDENTIFY_CTRL  v=1 pathId=0   NSID=0  CDW10=0x00000001", true, mkRst(1, 0, 0, 0x06, 0, 0x00000001)},
 			// ── Storport ("NvmeMini", 0xe0002000, 664 bytes) en \\.\PhysicalDriveN ──
-			{"STP GET_LOG_PAGE  NvmeMini/e0002000 PhysDrive", false, mkStp(0x02, 0xFFFFFFFF, 0x007F0002)},
+			{"STP GET_LOG_PAGE  NvmeMini/e0002000 PhysDrive NSID=ALL", false, mkStp(0x02, 0xFFFFFFFF, 0x007F0002)},
 			{"STP GET_LOG_PAGE  NvmeMini/e0002000 PhysDrive NSID=0", false, mkStp(0x02, 0, 0x007F0002)},
 			{"STP IDENTIFY_CTRL NvmeMini/e0002000 PhysDrive", false, mkStp(0x06, 0, 0x00000001)},
 			// ── Storport en \\.\ScsiN: ──
@@ -157,19 +161,33 @@ func DiagNvme() {
 				if werr != nil {
 					status = fmt.Sprintf("WinErr: %v", werr)
 				} else if rc != 0 {
-					status = fmt.Sprintf("SRB_ReturnCode=%d", rc)
+					// CDI (AtaSmart.cpp) NO verifica SRB.ReturnCode; solo comprueba DeviceIoControl.
+					// ReturnCode!=0 no implica datos inválidos: mostramos el buffer igualmente.
+					status = fmt.Sprintf("SRB_ReturnCode=%d (CDI ignora este campo)", rc)
 				} else {
-					status = "✓ OK"
+					status = "✓ OK (ReturnCode=0)"
 				}
 
 				fmt.Printf("    [%-65s] → %s\n", v.label, status)
-				if rc == 0 && werr == nil && len(dataBytes) >= 10 {
-					fmt.Printf("      DataBuffer[0:64]: %s\n", hex.EncodeToString(dataBytes[:min64(dataBytes)]))
+				// Mostrar datos aunque rc!=0: CDI los usa sin verificar ReturnCode
+				if werr == nil && len(dataBytes) >= 10 {
+					nonZero := false
+					for _, b := range dataBytes[:min64(dataBytes)] {
+						if b != 0 {
+							nonZero = true
+							break
+						}
+					}
+					fmt.Printf("      DataBuffer[0:64]: %s", hex.EncodeToString(dataBytes[:min64(dataBytes)]))
+					if !nonZero {
+						fmt.Printf("  (todo ceros)")
+					}
+					fmt.Println()
 					opcode := buf[bufNvmeCDW0Offset(buf)] & 0xFF
-					if opcode == 0x06 && len(dataBytes) >= 64 {
+					if opcode == 0x06 && nonZero && len(dataBytes) >= 64 {
 						fmt.Printf("      Serial (bytes 4-23): %q\n", strings.TrimSpace(string(dataBytes[4:24])))
 						fmt.Printf("      Model  (bytes 24-63): %q\n", strings.TrimSpace(string(dataBytes[24:64])))
-					} else if opcode == 0x02 && len(dataBytes) >= 10 {
+					} else if opcode == 0x02 && nonZero && len(dataBytes) >= 10 {
 						tempK := uint16(dataBytes[1]) | uint16(dataBytes[2])<<8
 						fmt.Printf("      CritWarn=%d Temp=%dK→%d°C Spare=%d%% Used=%d%%\n",
 							dataBytes[0], tempK, int(tempK)-273, dataBytes[3], dataBytes[5])
@@ -233,36 +251,72 @@ func DiagNvme() {
 	}
 }
 
-// printStructComparison imprime la tabla de comparación de estructuras.
+// printStructComparison imprime la tabla de comparación basada en código fuente real.
+// Fuentes verificadas:
+//   CDI RST: github.com/hiyohiyo/CrystalDiskInfo AtaSmart.h (MIT) líneas 1538-1653
+//            AtaSmart.cpp DoIdentifyDeviceNVMeIntelRst (l.8636) y GetSmartAttributeNVMeIntelRst (l.8714)
+//   Storport: smartmontools os_win32.cpp NVME_PASS_THROUGH_IOCTL (GPL)
 func printStructComparison() {
-	fmt.Println("══ Tabla de estructuras (todos los offsets son absolutos desde inicio del buffer) ══")
-	fmt.Printf("%-30s %-20s %-20s %-20s\n", "Campo", "CDI RST IntelNvm", "Storport NvmeMini", "Nuestra impl RST")
-	fmt.Printf("%-30s %-20s %-20s %-20s\n", "──────────────────────────────", "────────────────────", "────────────────────", "────────────────────")
+	fmt.Println("══ Tabla de estructuras — offsets absolutos desde inicio del buffer ══")
+	fmt.Println("   Fuente CDI: AtaSmart.h l.1538 (pragma pack push,1) + AtaSmart.cpp l.8636,8714")
+	fmt.Printf("%-32s %-24s %-24s %-24s\n",
+		"Campo", "CDI RST (IntelNvm) fuente", "Storport (NvmeMini)", "Nuestra impl RST")
+	fmt.Printf("%-32s %-24s %-24s %-24s\n",
+		"────────────────────────────────", "────────────────────────", "────────────────────────", "────────────────────────")
 	rows := [][4]string{
-		{"Firma SRB [4:12]", `"IntelNvm"`, `"NvmeMini"`, `"IntelNvm" ✓`},
-		{"ControlCode [16:20]", "0xF0002808", "0xE0002000", "0xF0002808 ✓"},
-		{"Timeout [12:16]", "10", "?", "10 ✓"},
-		{"SRB.Length [24:28]", "4232", "varies", "4232 ✓"},
-		{"Version [28]", "1 (BYTE)", "N/A", "1 ✓"},
-		{"PathId [29]", "SCSI PathId (BYTE)", "N/A", "addr.pathId ✓"},
-		{"TargetID [30]", "0 (BYTE)", "N/A", "0 ✓"},
-		{"VendorSpecific", "N/A (no existe)", "[28:52] 24B zeros", "N/A ✓"},
-		{"CDW0 (opcode) offset", "32 (=0x20)", "52 (=0x34)", "32 ✓"},
-		{"NSID offset", "36 (=0x24)", "56 (=0x38)", "36 ✓"},
-		{"CDW10 offset", "72 (=0x48)", "92 (=0x5C)", "72 ✓"},
-		{"CplEntry[4] offset", "96 (=0x60)", "116 (=0x74)", "96 ✓"},
-		{"QueueId offset", "112 (=0x70)", "136 (=0x88)", "112 ✓"},
-		{"ParamBufLen offset", "116 (=0x74)", "N/A", "116 ✓"},
-		{"ReturnBufLen offset", "120 (=0x78)", "148 (=0x94)", "120 ✓"},
-		{"DataBuffer offset", "164 (=0xA4)", "152 (=0x98)", "164 ✓"},
-		{"Total buf size", "4260 bytes", "664 bytes (152+512)", "4260 ✓"},
-		{"ParamBufLen value", "164 (0xA4)", "N/A", "164 ✓"},
-		{"ReturnBufLen value", "4096 (0x1000)", "664 (152+512)", "4096 ✓"},
-		{"DataBufLen value", "N/A", "512", "N/A ✓"},
+		// Verificados byte a byte en el código fuente real:
+		{"Firma SRB [4:12]",
+			`"IntelNvm" (memcpy l.8666)`, `"NvmeMini"`, `"IntelNvm" ✓`},
+		{"ControlCode [16:20]",
+			"0xF0002808 (CTL_CODE l.1653)", "0xE0002000", "0xF0002808 ✓"},
+		{"Timeout SRB [12:16]",
+			"10 (l.8667)", "?", "10 ✓"},
+		{"SRB.Length [24:28]",
+			"sizeof(PASS_THROUGH)-sizeof(SRB)=4232 (l.8669)", "varies", "4232 ✓"},
+		{"Payload.Version [28]",
+			"1 BYTE (l.8671)", "N/A", "1 ✓"},
+		{"Payload.PathId [29]",
+			"pathId de GetScsiAddress (l.8672)", "N/A", "addr.pathId ✓"},
+		{"Payload.TargetID [30]",
+			"0 (cero por memset, l.8663)", "N/A", "0 ✓"},
+		{"Payload.Lun [31]",
+			"0 (cero por memset)", "N/A", "0 ✓"},
+		{"NVME_CMD offset [32]",
+			"0x0020 (Cmd en payload, l.1637)", "52 (NVMeCmd)", "32 ✓"},
+		{"NSID offset [36]",
+			"0x0024 (CDW0+4)", "56", "36 ✓"},
+		{"CDW10 offset [72]",
+			"0x0048 (CDW0+40, l.1595-1627)", "92", "72 ✓"},
+		{"CplEntry[4] offset [96]",
+			"0x0060 (l.1638)", "116", "96 ✓"},
+		{"QueueId offset [112]",
+			"0x0070 (l.1639)", "N/A(136)", "112 ✓"},
+		{"ParamBufLen offset [116]",
+			"0x0074 (l.1640)", "N/A", "116 ✓"},
+		{"ReturnBufLen offset [120]",
+			"0x0078 (l.1641)", "148", "120 ✓"},
+		{"__rsvd2 [124:164]",
+			"0x28=40 bytes (l.1642)", "N/A", "zeros ✓"},
+		{"DataBuffer offset [164]",
+			"0xA4=164 (DataBuffer[0x1000], l.1649)", "152", "164 ✓"},
+		{"Total buf size",
+			"4260 bytes (28+136+4096)", "664 (152+512)", "4260 ✓"},
+		{"ParamBufLen value",
+			"sizeof(PAYLOAD)+sizeof(SRB)=164=0xA4 (l.8676)", "N/A", "164 ✓"},
+		{"ReturnBufLen value",
+			"0x1000=4096 (l.8677)", "664", "4096 ✓"},
+		// DIFERENCIA CRÍTICA encontrada en el código fuente:
+		{"¡SRB.ReturnCode check!",
+			"NO verificado (CDI ignora [20:24], l.8681-8686)", "N/A", "ANTES: falla si !=0 ← BUG CORREGIDO"},
+		{"Secuencia IDENTIFY CDI",
+			"1ª NSID=1 CNS=0; 2ª NSID=0 CNS=1 (l.8673-8702)", "N/A", "variante CDI#1 y CDI#2"},
 	}
 	for _, r := range rows {
-		fmt.Printf("%-30s %-20s %-20s %-20s\n", r[0], r[1], r[2], r[3])
+		fmt.Printf("%-32s %-24s %-24s %-24s\n", r[0], r[1], r[2], r[3])
 	}
+	fmt.Println()
+	fmt.Println("  CONCLUSIÓN: estructura y valores coinciden con CDI. La diferencia era que")
+	fmt.Println("  nuestra impl rechazaba SRB.ReturnCode!=0, mientras CDI NO verifica ese campo.")
 	fmt.Println()
 }
 

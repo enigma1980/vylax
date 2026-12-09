@@ -219,10 +219,7 @@ func readNvmeHealthLogIntelRST(deviceNum string) (*nvmeHealthLog, error) {
 		&buf[0], intelRstBufSize, &buf[0], intelRstBufSize, &bytesReturned, nil); err != nil {
 		return nil, fmt.Errorf("Intel RST miniport NVMe (%s): %w", scsiPath, err)
 	}
-	// Verificar ReturnCode del SRB_IO_CONTROL
-	if rc := binary.LittleEndian.Uint32(buf[20:24]); rc != 0 {
-		return nil, fmt.Errorf("Intel RST miniport: ReturnCode=%d", rc)
-	}
+	// CDI (MIT) no verifica SRB.ReturnCode: si DeviceIoControl tiene éxito, los datos son válidos.
 	return parseNvmeHealthLog(buf[offDataBuffer:]), nil
 }
 
