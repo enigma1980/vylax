@@ -33,13 +33,16 @@ func CollectDaily() report.Daily {
 
 type msftPhysicalDisk struct {
 	ObjectId     string // clave WMI para ASSOCIATORS OF
+	DeviceId     string // número de disco físico (ej. "0") para \\.\PhysicalDriveN
 	SerialNumber string
 	HealthStatus uint16
+	BusType      uint16 // 17 = NVMe
 }
 
 type msftReliabilityCounter struct {
-	Temperature uint32
-	Wear        uint32
+	Temperature  uint32
+	Wear         uint32
+	PowerOnHours uint64
 }
 
 type msStorageFailurePredict struct {
@@ -51,26 +54,42 @@ var healthStatusNames = map[uint16]string{
 	0: "Healthy", 1: "Warning", 2: "Unhealthy",
 }
 
+// isAccessDenied devuelve true cuando el error indica falta de privilegios.
+func isAccessDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "access denied") ||
+		strings.Contains(msg, "acceso denegado") ||
+		strings.Contains(msg, "0x80070005") ||
+		strings.Contains(msg, "access is denied")
+}
+
 func collectDiskHealth() []report.DiskHealth {
 	var disks []msftPhysicalDisk
 	if err := wmi.QueryNamespace(
-		"SELECT ObjectId, SerialNumber, HealthStatus FROM MSFT_PhysicalDisk",
+		"SELECT ObjectId, DeviceId, SerialNumber, HealthStatus, BusType FROM MSFT_PhysicalDisk",
 		&disks, `ROOT\Microsoft\Windows\Storage`); err != nil {
 		log.Printf("aviso daily: MSFT_PhysicalDisk: %v", err)
 		return nil
 	}
 
-	// Predicción de fallo SMART via ROOT\WMI.
+	// Predicción de fallo SMART via ROOT\WMI (requiere administrador).
+	failPredDenied := false
 	var failPred []msStorageFailurePredict
 	if err := wmi.QueryNamespace(
 		"SELECT PredictFailure, InstanceName FROM MSStorageDriver_FailurePredictStatus",
 		&failPred, `ROOT\WMI`); err != nil {
 		log.Printf("aviso daily: MSStorageDriver_FailurePredictStatus: %v", err)
+		failPredDenied = isAccessDenied(err)
 	}
 	failByInstance := make(map[string]bool, len(failPred))
 	for _, f := range failPred {
 		failByInstance[strings.ToLower(f.InstanceName)] = f.PredictFailure
 	}
+
+	const busTypeNVMe = 17
 
 	out := make([]report.DiskHealth, 0, len(disks))
 	for _, d := range disks {
@@ -99,38 +118,90 @@ func collectDiskHealth() []report.DiskHealth {
 			WearPct:        report.MeasuredValueStatus("absent"),
 		}
 
-		// Contadores SMART via ASSOCIATORS OF (más fiable que unir por DeviceId).
-		if d.ObjectId != "" {
-			q := fmt.Sprintf(
-				`ASSOCIATORS OF {MSFT_PhysicalDisk.ObjectId="%s"} WHERE ResultClass=MSFT_StorageReliabilityCounter`,
-				wqlEscape(d.ObjectId),
-			)
-			var counters []msftReliabilityCounter
-			if err := wmi.QueryNamespace(q, &counters, `ROOT\Microsoft\Windows\Storage`); err != nil {
-				log.Printf("aviso daily: StorageReliabilityCounter (disco %s): %v", serial, err)
-				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
-				dh.WearPct = report.MeasuredValueStatus("inaccessible")
-			} else if len(counters) > 0 {
-				rc := counters[0]
-				if rc.Temperature > 0 {
-					// Temperatura conocida: Wear puede ser 0 de forma legítima (NVMe nuevo).
-					dh.TemperatureC = report.MeasuredValueOK(int(rc.Temperature))
-					dh.WearPct = report.MeasuredValueOK(int(rc.Wear))
-				} else {
-					// Temperature==0: el hardware no expone contadores SMART (p.ej. USB).
-					dh.TemperatureC = report.MeasuredValueStatus("not_supported")
-					dh.WearPct = report.MeasuredValueStatus("not_supported")
-				}
+		if d.BusType == busTypeNVMe && d.DeviceId != "" {
+			// Disco NVMe: IOCTL primero, MSFT como fallback si no hay error de permisos.
+			if !setNvmeHealth(&dh, d.DeviceId, serial) && d.ObjectId != "" {
+				setMSFTCounters(&dh, d.ObjectId, serial)
 			}
-			// len(counters)==0 sin error: queda "absent" (WMI no devolvió filas).
+		} else if d.ObjectId != "" {
+			setMSFTCounters(&dh, d.ObjectId, serial)
+		} else if failPredDenied {
+			// ObjectId vacío porque no hay privilegios SMART suficientes.
+			dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+			dh.WearPct = report.MeasuredValueStatus("inaccessible")
 		}
-		// ObjectId=="": queda "absent" (sin clave no se puede consultar).
+		// ObjectId=="" sin error de permisos: "absent" legítimo (disco virtual, iSCSI, etc.)
 
 		out = append(out, dh)
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Serial < out[j].Serial })
 	return out
+}
+
+// setNvmeHealth rellena dh con datos del NVMe Health Information Log (IOCTL).
+// Devuelve true si la operación tuvo éxito o si el error es definitivo (acceso denegado).
+// Devuelve false si el error no es de permisos, señalando que se debe intentar MSFT.
+func setNvmeHealth(dh *report.DiskHealth, deviceNum, serial string) bool {
+	nl, err := readNvmeHealthLog(deviceNum)
+	if err != nil {
+		if isAccessDenied(err) {
+			dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+			dh.WearPct = report.MeasuredValueStatus("inaccessible")
+			return true
+		}
+		log.Printf("aviso daily: NVMe IOCTL (disco %s): %v; intentando MSFT", serial, err)
+		return false
+	}
+	dh.TemperatureC        = report.MeasuredValueOK(nl.TemperatureC)
+	dh.WearPct             = report.MeasuredValueOK(nl.PercentageUsed)
+	dh.PowerOnHours        = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
+	dh.AvailableSpare      = report.MeasuredValueOKPtr(nl.AvailableSpare)
+	dh.CriticalWarning     = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
+	dh.UnsafeShutdowns     = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
+	dh.MediaErrors         = report.MeasuredValueOKPtr(int(nl.MediaErrors))
+	dh.DataUnitsReadGB     = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
+	dh.DataUnitsWrittenGB  = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
+	dh.SmartSource         = "nvme_health_log"
+	return true
+}
+
+// setMSFTCounters rellena dh con datos de MSFT_StorageReliabilityCounter (ASSOCIATORS OF).
+func setMSFTCounters(dh *report.DiskHealth, objectId, serial string) {
+	q := fmt.Sprintf(
+		`ASSOCIATORS OF {MSFT_PhysicalDisk.ObjectId="%s"} WHERE ResultClass=MSFT_StorageReliabilityCounter`,
+		wqlEscape(objectId),
+	)
+	var counters []msftReliabilityCounter
+	if err := wmi.QueryNamespace(q, &counters, `ROOT\Microsoft\Windows\Storage`); err != nil {
+		log.Printf("aviso daily: StorageReliabilityCounter (disco %s): %v", serial, err)
+		dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+		dh.WearPct = report.MeasuredValueStatus("inaccessible")
+		return
+	}
+	if len(counters) == 0 {
+		return // "absent" legítimo: WMI no devolvió filas
+	}
+	rc := counters[0]
+	if rc.Temperature == 0 {
+		// Sin contadores SMART reales (p.ej. USB, RAID sin soporte).
+		dh.TemperatureC = report.MeasuredValueStatus("not_supported")
+		dh.WearPct = report.MeasuredValueStatus("not_supported")
+		return
+	}
+	dh.TemperatureC = report.MeasuredValueOK(int(rc.Temperature))
+	// Regla de calidad: Wear=0 solo es fiable si PowerOnHours confirma actividad real.
+	// MSFT_StorageReliabilityCounter devuelve Wear=0 y PowerOnHours=0 en algunos NVMe
+	// aunque el controlador no exponga realmente el contador de desgaste.
+	if rc.Wear == 0 && rc.PowerOnHours == 0 {
+		dh.WearPct = report.MeasuredValueStatus("not_supported")
+	} else {
+		dh.WearPct = report.MeasuredValueOK(int(rc.Wear))
+	}
+	if rc.PowerOnHours > 0 {
+		dh.PowerOnHours = report.MeasuredValueOKPtr(int(rc.PowerOnHours))
+	}
+	dh.SmartSource = "msft_reliability"
 }
 
 // wqlEscape escapa barras y comillas dobles en un literal de cadena WQL.

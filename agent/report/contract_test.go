@@ -88,6 +88,129 @@ func TestMeasuredValueRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMeasuredValueOKPtr verifica que el helper de puntero conserva el valor.
+func TestMeasuredValueOKPtr(t *testing.T) {
+	p := report.MeasuredValueOKPtr(99)
+	if p == nil {
+		t.Fatal("MeasuredValueOKPtr devolvió nil")
+	}
+	if p.Status != "ok" {
+		t.Errorf("status esperado 'ok', obtenido %q", p.Status)
+	}
+	if p.Value == nil || *p.Value != 99 {
+		t.Errorf("value esperado 99, obtenido %v", p.Value)
+	}
+}
+
+// TestMeasuredValueStatusPtr verifica que el helper de puntero sin valor no incluye value.
+func TestMeasuredValueStatusPtr(t *testing.T) {
+	p := report.MeasuredValueStatusPtr("inaccessible")
+	if p == nil {
+		t.Fatal("MeasuredValueStatusPtr devolvió nil")
+	}
+	if p.Status != "inaccessible" {
+		t.Errorf("status esperado 'inaccessible', obtenido %q", p.Status)
+	}
+	if p.Value != nil {
+		t.Errorf("value debe ser nil, obtenido %v", *p.Value)
+	}
+}
+
+// TestDiskHealthCamposOpcionalesOmitidos verifica que los campos *MeasuredValue
+// no aparecen en el JSON cuando son nil (omitempty correcto).
+func TestDiskHealthCamposOpcionalesOmitidos(t *testing.T) {
+	dh := report.DiskHealth{
+		Serial:       "X1",
+		Health:       "Healthy",
+		TemperatureC: report.MeasuredValueStatus("absent"),
+		WearPct:      report.MeasuredValueStatus("absent"),
+		// PowerOnHours, AvailableSpare, etc. → nil por defecto
+	}
+	b, err := json.Marshal(dh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, campo := range []string{"power_on_hours", "available_spare", "critical_warning",
+		"unsafe_shutdowns", "media_errors", "data_units_read_gb", "data_units_written_gb", "smart_source"} {
+		if _, ok := got[campo]; ok {
+			t.Errorf("campo %q presente en JSON cuando debería estar omitido (nil)", campo)
+		}
+	}
+}
+
+// TestDiskHealthCamposOpcionalesPresentes verifica que los campos *MeasuredValue
+// se incluyen en el JSON cuando están rellenos (ruta NVMe).
+func TestDiskHealthCamposOpcionalesPresentes(t *testing.T) {
+	dh := report.DiskHealth{
+		Serial:             "NVME01",
+		Health:             "Healthy",
+		TemperatureC:       report.MeasuredValueOK(45),
+		WearPct:            report.MeasuredValueOK(3),
+		PowerOnHours:       report.MeasuredValueOKPtr(12000),
+		AvailableSpare:     report.MeasuredValueOKPtr(97),
+		CriticalWarning:    report.MeasuredValueOKPtr(0),
+		UnsafeShutdowns:    report.MeasuredValueOKPtr(5),
+		MediaErrors:        report.MeasuredValueOKPtr(0),
+		DataUnitsReadGB:    report.MeasuredValueOKPtr(1024),
+		DataUnitsWrittenGB: report.MeasuredValueOKPtr(512),
+		SmartSource:        "nvme_health_log",
+	}
+	b, err := json.Marshal(dh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, campo := range []string{"power_on_hours", "available_spare", "critical_warning",
+		"unsafe_shutdowns", "media_errors", "data_units_read_gb", "data_units_written_gb", "smart_source"} {
+		if _, ok := got[campo]; !ok {
+			t.Errorf("campo %q ausente en JSON cuando debería estar presente", campo)
+		}
+	}
+	if got["smart_source"] != "nvme_health_log" {
+		t.Errorf("smart_source esperado 'nvme_health_log', obtenido %q", got["smart_source"])
+	}
+}
+
+// TestWearPctCeroConPoHCeroEsNotSupported verifica la regla de calidad MSFT:
+// si Wear=0 pero PowerOnHours=0, el desgaste no es fiable → "not_supported".
+// (Este test documenta el contrato; la lógica real está en el colector.)
+func TestWearPctCeroConPoHCeroEsNotSupported(t *testing.T) {
+	// Simulamos lo que el colector produciría para un NVMe con MSFT fallback
+	// donde Wear=0 y PowerOnHours=0.
+	dh := report.DiskHealth{
+		Serial:       "INTEL01",
+		Health:       "Healthy",
+		TemperatureC: report.MeasuredValueOK(60),
+		WearPct:      report.MeasuredValueStatus("not_supported"), // ← regla de calidad
+		SmartSource:  "msft_reliability",
+	}
+	b, err := json.Marshal(dh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	wearMap, ok := got["wear_pct"].(map[string]any)
+	if !ok {
+		t.Fatal("wear_pct debe ser un objeto")
+	}
+	if wearMap["status"] != "not_supported" {
+		t.Errorf("wear_pct.status esperado 'not_supported', obtenido %q", wearMap["status"])
+	}
+	if _, hasVal := wearMap["value"]; hasVal {
+		t.Error("wear_pct.value no debe estar presente cuando status='not_supported'")
+	}
+}
+
 // TestDiskHealthJSONContieneEstados verifica que DiskHealth serializa
 // los contadores con estado explícito, nunca como null ni campo ausente.
 func TestDiskHealthJSONContieneEstados(t *testing.T) {

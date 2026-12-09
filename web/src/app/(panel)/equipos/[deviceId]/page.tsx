@@ -614,7 +614,7 @@ export default async function EquipoPage({
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '420px' }}>
                   <thead>
                     <tr style={{ color: '#94A3B8', fontSize: '12px', textAlign: 'left' }}>
-                      {(['Modelo', 'Tipo', 'Salud', 'Temp.', 'Desgaste'] as const).map((h, i) => (
+                      {(['Modelo', 'Tipo', 'Salud', 'Temp.', 'Desgaste', 'Horas'] as const).map((h, i) => (
                         <th key={h} style={{
                           padding: '8px', fontWeight: 500, borderBottom: '1px solid #1E293B',
                           textAlign: i >= 3 ? 'right' : 'left',
@@ -632,7 +632,10 @@ export default async function EquipoPage({
                       const rowBorder = isLast ? undefined : '1px solid #172036';
                       return (
                         <tr key={i}>
-                          <td style={{ padding: '10px 8px', borderBottom: rowBorder }}>{d.model ?? '—'}</td>
+                          <td style={{ padding: '10px 8px', borderBottom: rowBorder }}>
+                            <div>{d.model ?? '—'}</div>
+                            {d.smart_source && <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>{d.smart_source}</div>}
+                          </td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, color: '#94A3B8' }}>{d.type ?? '—'}</td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, color: hCol }}>{d.health}</td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, textAlign: 'right' }}>
@@ -644,6 +647,11 @@ export default async function EquipoPage({
                             {d.wear_pct?.status === 'ok' && d.wear_pct.value != null
                               ? fmtPct(d.wear_pct.value)
                               : <span style={{ color: '#94A3B8' }}>No disponible</span>}
+                          </td>
+                          <td style={{ padding: '10px 8px', borderBottom: rowBorder, textAlign: 'right' }}>
+                            {d.power_on_hours?.status === 'ok' && d.power_on_hours.value != null
+                              ? d.power_on_hours.value.toLocaleString('es-ES') + ' h'
+                              : <span style={{ color: '#94A3B8' }}>—</span>}
                           </td>
                         </tr>
                       );

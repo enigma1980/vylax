@@ -451,7 +451,20 @@ export interface DeviceDetail {
   volumes:          Array<{ mount: string; label?: string; free_bytes: number; total_bytes: number }> | null;
   antivirus:        Array<{ product: string; enabled: boolean; up_to_date: boolean }> | null;
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
-  physicalDisks:    Array<{ model?: string; type?: string; serial?: string; health: string; predict_failure: boolean; temperature_c?: { value?: number; status: string }; wear_pct?: { value?: number; status: string } }> | null;
+  physicalDisks:    Array<{
+    model?: string; type?: string; serial?: string;
+    health: string; predict_failure: boolean;
+    temperature_c?: { value?: number; status: string };
+    wear_pct?: { value?: number; status: string };
+    power_on_hours?: { value?: number; status: string };
+    available_spare?: { value?: number; status: string };
+    critical_warning?: { value?: number; status: string };
+    unsafe_shutdowns?: { value?: number; status: string };
+    media_errors?: { value?: number; status: string };
+    data_units_read_gb?: { value?: number; status: string };
+    data_units_written_gb?: { value?: number; status: string };
+    smart_source?: string;
+  }> | null;
   loggedOnUser:     string | null;
   agentMemBytes:    number | null;
   agentCpuPct:      number | null;
