@@ -43,6 +43,20 @@
       "when": 1795795200000,
       "tag": "0005_paso5b_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795881600000,
+      "tag": "0006_enrolled_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795968000000,
+      "tag": "0007_token_encrypted",
+      "breakpoints": true
     }
   ]
 }

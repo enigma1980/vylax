@@ -59,7 +59,8 @@ export function TokenCopyPanel({ tokenId, tokenPrefix, hasEncryptedToken }: Prop
   }
 
   const btn: React.CSSProperties = {
-    border: '1px solid var(--border)', background: 'none', color: 'var(--text)',
+    borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--border)',
+    background: 'none', color: 'var(--text)',
     borderRadius: '6px', padding: '4px 10px', font: 'inherit', fontSize: '12px',
     cursor: 'pointer', whiteSpace: 'nowrap',
   };
