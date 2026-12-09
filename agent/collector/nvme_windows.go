@@ -57,16 +57,19 @@ const (
 // ─── Tipo resultado ───────────────────────────────────────────────────────────
 
 // nvmeHealthLog contiene los campos del NVMe Health Information Log (página 0x02).
+// Offsets según NVMe spec 1.4, Figure 207 (Log Identifier 02h).
 type nvmeHealthLog struct {
-	CriticalWarning    uint8
-	TemperatureC       int    // Kelvin - 273
-	AvailableSpare     int    // %
-	PercentageUsed     int    // % desgaste acumulado
-	PowerOnHours       uint64
-	DataUnitsReadGB    uint64
-	DataUnitsWrittenGB uint64
-	UnsafeShutdowns    uint64
-	MediaErrors        uint64
+	CriticalWarning         uint8
+	TemperatureC            int    // Kelvin - 273
+	AvailableSpare          int    // %
+	AvailableSpareThreshold int    // % (byte 4)
+	PercentageUsed          int    // % desgaste acumulado (byte 5)
+	PowerOnHours            uint64 // bytes 128-135
+	PowerCycles             uint64 // bytes 112-119
+	DataUnitsReadGB         uint64
+	DataUnitsWrittenGB      uint64
+	UnsafeShutdowns         uint64
+	MediaErrors             uint64
 }
 
 // nvmeIdentify contiene los campos de IDENTIFY CONTROLLER relevantes para identidad.
@@ -354,8 +357,9 @@ func parseNvmeHealthLog(b []byte) *nvmeHealthLog {
 		h.TemperatureC = int(tempK) - 273
 	}
 
-	h.AvailableSpare = int(b[3])
-	h.PercentageUsed = int(b[5])
+	h.AvailableSpare          = int(b[3])
+	h.AvailableSpareThreshold = int(b[4]) // NVMe spec byte 4
+	h.PercentageUsed          = int(b[5])
 
 	// NVMe spec: 1 Data Unit = 1000 × 512 bytes = 512.000 bytes
 	// Para GiB: unidades × 512.000 / 1.073.741.824
@@ -363,7 +367,8 @@ func parseNvmeHealthLog(b []byte) *nvmeHealthLog {
 	h.DataUnitsReadGB = raw * 512000 / 1073741824
 	raw = binary.LittleEndian.Uint64(b[48:56]) // DataUnitsWritten
 	h.DataUnitsWrittenGB = raw * 512000 / 1073741824
-	h.PowerOnHours   = binary.LittleEndian.Uint64(b[128:136])
+	h.PowerCycles     = binary.LittleEndian.Uint64(b[112:120]) // bytes 112-127 (uint128, 8 LSB)
+	h.PowerOnHours    = binary.LittleEndian.Uint64(b[128:136])
 	h.UnsafeShutdowns = binary.LittleEndian.Uint64(b[144:152])
 	h.MediaErrors     = binary.LittleEndian.Uint64(b[160:168])
 	return h

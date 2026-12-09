@@ -136,21 +136,24 @@ func MeasuredValueOKPtr(v int) *MeasuredValue { mv := MeasuredValueOK(v); return
 func MeasuredValueStatusPtr(s string) *MeasuredValue { mv := MeasuredValueStatus(s); return &mv }
 
 type DiskHealth struct {
-	Serial         string `json:"serial"`          // número de serie real del dispositivo
-	SerialWindows  string `json:"serial_windows,omitempty"` // identificador Windows secundario (MSFT_PhysicalDisk)
+	Serial        string `json:"serial"`                    // número de serie real del dispositivo
+	SerialWindows string `json:"serial_windows,omitempty"`  // identificador Windows secundario (MSFT_PhysicalDisk)
+	NvmeModel     string `json:"nvme_model,omitempty"`      // modelo real de IDENTIFY CONTROLLER
 	Health         string `json:"health"`
 	PredictFailure bool          `json:"predict_failure"`
 	TemperatureC   MeasuredValue `json:"temperature_c"`
 	WearPct        MeasuredValue `json:"wear_pct"`
-	// Contrato v1.3: campos extendidos NVMe/SMART (solo cuando el origen los proporciona)
-	PowerOnHours       *MeasuredValue `json:"power_on_hours,omitempty"`
-	AvailableSpare     *MeasuredValue `json:"available_spare,omitempty"`
-	CriticalWarning    *MeasuredValue `json:"critical_warning,omitempty"`
-	UnsafeShutdowns    *MeasuredValue `json:"unsafe_shutdowns,omitempty"`
-	MediaErrors        *MeasuredValue `json:"media_errors,omitempty"`
-	DataUnitsReadGB    *MeasuredValue `json:"data_units_read_gb,omitempty"`
-	DataUnitsWrittenGB *MeasuredValue `json:"data_units_written_gb,omitempty"`
-	SmartSource        string         `json:"smart_source,omitempty"`
+	// Contrato v1.4: campos extendidos NVMe/SMART (solo cuando el origen los proporciona)
+	PowerOnHours            *MeasuredValue `json:"power_on_hours,omitempty"`
+	PowerCycles             *MeasuredValue `json:"power_cycles,omitempty"`
+	AvailableSpare          *MeasuredValue `json:"available_spare,omitempty"`
+	AvailableSpareThreshold *MeasuredValue `json:"available_spare_threshold,omitempty"`
+	CriticalWarning         *MeasuredValue `json:"critical_warning,omitempty"`
+	UnsafeShutdowns         *MeasuredValue `json:"unsafe_shutdowns,omitempty"`
+	MediaErrors             *MeasuredValue `json:"media_errors,omitempty"`
+	DataUnitsReadGB         *MeasuredValue `json:"data_units_read_gb,omitempty"`
+	DataUnitsWrittenGB      *MeasuredValue `json:"data_units_written_gb,omitempty"`
+	SmartSource             string         `json:"smart_source,omitempty"`
 }
 
 type WindowsUpdate struct {
@@ -196,11 +199,12 @@ type OSInfo struct {
 }
 
 type PhysicalDisk struct {
-	Model     string `json:"model,omitempty"`
-	Serial    string `json:"serial,omitempty"`
-	Media     string `json:"media,omitempty"`
-	Bus       string `json:"bus,omitempty"`
-	SizeBytes uint64 `json:"size_bytes"`
+	Model         string `json:"model,omitempty"`
+	Serial        string `json:"serial,omitempty"`
+	SerialWindows string `json:"serial_windows,omitempty"` // serial MSFT cuando difiere del real
+	Media         string `json:"media,omitempty"`
+	Bus           string `json:"bus,omitempty"`
+	SizeBytes     uint64 `json:"size_bytes"`
 }
 
 // --- event ---

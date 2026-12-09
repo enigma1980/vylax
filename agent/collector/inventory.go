@@ -41,6 +41,7 @@ type win32Processor struct {
 }
 
 type msftPhysicalDiskInv struct {
+	DeviceId     string // número de disco físico (ej. "0") para \\.\PhysicalDriveN
 	Model        string
 	SerialNumber string
 	MediaType    uint16
@@ -230,11 +231,13 @@ func collectOSInfo() report.OSInfo {
 
 func collectPhysicalDisksForInventory() []report.PhysicalDisk {
 	rows := wmiQueryNS[msftPhysicalDiskInv]("MSFT_PhysicalDisk_inv",
-		"SELECT Model, SerialNumber, MediaType, BusType, Size FROM MSFT_PhysicalDisk",
+		"SELECT DeviceId, Model, SerialNumber, MediaType, BusType, Size FROM MSFT_PhysicalDisk",
 		`ROOT\Microsoft\Windows\Storage`)
 	if rows == nil {
 		return nil
 	}
+
+	const busTypeNVMeInv = uint16(17)
 
 	out := make([]report.PhysicalDisk, 0, len(rows))
 	for _, r := range rows {
@@ -246,12 +249,22 @@ func collectPhysicalDisksForInventory() []report.PhysicalDisk {
 		if bus == "" {
 			bus = fmt.Sprintf("bus-%d", r.BusType)
 		}
+		serial := cleanHWString(r.SerialNumber)
+		serialWindows := ""
+		// NVMe: usar serial real de IDENTIFY_CTRL como identidad primaria.
+		if r.BusType == busTypeNVMeInv && r.DeviceId != "" {
+			if id, err := readNvmeIdentifyIntelRST(r.DeviceId); err == nil && id.Serial != serial {
+				serialWindows = serial
+				serial = id.Serial
+			}
+		}
 		out = append(out, report.PhysicalDisk{
-			Model:     cleanHWString(r.Model),
-			Serial:    cleanHWString(r.SerialNumber),
-			Media:     media,
-			Bus:       bus,
-			SizeBytes: r.Size,
+			Model:         cleanHWString(r.Model),
+			Serial:        serial,
+			SerialWindows: serialWindows,
+			Media:         media,
+			Bus:           bus,
+			SizeBytes:     r.Size,
 		})
 	}
 	return out

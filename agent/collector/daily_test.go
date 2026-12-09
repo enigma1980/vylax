@@ -4,6 +4,7 @@ package collector
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"testing"
 )
@@ -71,10 +72,14 @@ func copyPadded(dst []byte, s string) {
 // ─── Tests de parseNvmeHealthLog ─────────────────────────────────────────────
 
 func TestParseNvmeHealthLog_Valid(t *testing.T) {
-	// Buffer con valores reales del disco INTEL SSDPEKNU512GZ
+	// Buffer con valores reales del disco INTEL SSDPEKNU512GZ (confirmados con diag-nvme):
+	// temp 301 K → 28 °C, spare 100 %, threshold 10 %, used 2 %, power_cycles 729.
 	b := makeHealthBuf(0, 301, 100, 10, 2)
-	// PowerOnHours en bytes 128-135 (little-endian uint128, tomamos 8 bytes)
-	b[128] = 150
+	// PowerOnHours en bytes 128-135 (little-endian uint64)
+	binary.LittleEndian.PutUint64(b[128:], 150)
+	// PowerCycles en bytes 112-119 (confirmado CDI: 729 ciclos)
+	binary.LittleEndian.PutUint64(b[112:], 729)
+
 	h := parseNvmeHealthLog(b)
 	if h.CriticalWarning != 0 {
 		t.Errorf("CriticalWarning = %d, esperado 0", h.CriticalWarning)
@@ -85,11 +90,17 @@ func TestParseNvmeHealthLog_Valid(t *testing.T) {
 	if h.AvailableSpare != 100 {
 		t.Errorf("AvailableSpare = %d, esperado 100", h.AvailableSpare)
 	}
+	if h.AvailableSpareThreshold != 10 {
+		t.Errorf("AvailableSpareThreshold = %d, esperado 10", h.AvailableSpareThreshold)
+	}
 	if h.PercentageUsed != 2 {
 		t.Errorf("PercentageUsed = %d, esperado 2", h.PercentageUsed)
 	}
 	if h.PowerOnHours != 150 {
 		t.Errorf("PowerOnHours = %d, esperado 150", h.PowerOnHours)
+	}
+	if h.PowerCycles != 729 {
+		t.Errorf("PowerCycles = %d, esperado 729", h.PowerCycles)
 	}
 }
 

@@ -128,11 +128,10 @@ func collectDiskHealth() []report.DiskHealth {
 				serial = realSerial
 			}
 		}
-		_ = nvmeModel // registrado en log; disponible para campos futuros
-
 		dh := report.DiskHealth{
 			Serial:         serial,
 			SerialWindows:  serialWindows,
+			NvmeModel:      nvmeModel,
 			Health:         health,
 			PredictFailure: predictFail,
 			TemperatureC:   report.MeasuredValueStatus("absent"),
@@ -198,16 +197,18 @@ func setNvmeHealth(dh *report.DiskHealth, deviceNum, serial string) bool {
 
 // fillNvmeData rellena dh con los valores del log NVMe y registra la fuente.
 func fillNvmeData(dh *report.DiskHealth, nl *nvmeHealthLog, source string) {
-	dh.TemperatureC       = report.MeasuredValueOK(nl.TemperatureC)
-	dh.WearPct            = report.MeasuredValueOK(nl.PercentageUsed)
-	dh.PowerOnHours       = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
-	dh.AvailableSpare     = report.MeasuredValueOKPtr(nl.AvailableSpare)
-	dh.CriticalWarning    = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
-	dh.UnsafeShutdowns    = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
-	dh.MediaErrors        = report.MeasuredValueOKPtr(int(nl.MediaErrors))
-	dh.DataUnitsReadGB    = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
-	dh.DataUnitsWrittenGB = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
-	dh.SmartSource        = source
+	dh.TemperatureC            = report.MeasuredValueOK(nl.TemperatureC)
+	dh.WearPct                 = report.MeasuredValueOK(nl.PercentageUsed)
+	dh.PowerOnHours            = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
+	dh.PowerCycles             = report.MeasuredValueOKPtr(int(nl.PowerCycles))
+	dh.AvailableSpare          = report.MeasuredValueOKPtr(nl.AvailableSpare)
+	dh.AvailableSpareThreshold = report.MeasuredValueOKPtr(nl.AvailableSpareThreshold)
+	dh.CriticalWarning         = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
+	dh.UnsafeShutdowns         = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
+	dh.MediaErrors             = report.MeasuredValueOKPtr(int(nl.MediaErrors))
+	dh.DataUnitsReadGB         = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
+	dh.DataUnitsWrittenGB      = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
+	dh.SmartSource             = source
 }
 
 // setMSFTCounters rellena dh con datos de MSFT_StorageReliabilityCounter (ASSOCIATORS OF).
