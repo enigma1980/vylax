@@ -69,6 +69,12 @@ type nvmeHealthLog struct {
 	MediaErrors        uint64
 }
 
+// nvmeIdentify contiene los campos de IDENTIFY CONTROLLER relevantes para identidad.
+type nvmeIdentify struct {
+	Serial string
+	Model  string
+}
+
 // ─── Lector de serial real (STORAGE_DEVICE_DESCRIPTOR) ───────────────────────
 
 func readRealSerial(deviceNum string) string {
@@ -163,64 +169,174 @@ func getScsiAddress(deviceNum string) (scsiAddress, error) {
 	}, nil
 }
 
-// readNvmeHealthLogIntelRST lee el Health Information Log mediante IOCTL_SCSI_MINIPORT
-// con el protocolo Intel RST "IntelNvm". Abre \\.\ScsiN: (el adaptador SCSI),
-// replica exactamente CAtaSmart::GetSmartAttributeNVMeIntelRst de CrystalDiskInfo.
-func readNvmeHealthLogIntelRST(deviceNum string) (*nvmeHealthLog, error) {
+// openIntelRstHandle abre \\.\ScsiN: para el disco físico indicado.
+func openIntelRstHandle(deviceNum string) (windows.Handle, scsiAddress, string, error) {
 	addr, err := getScsiAddress(deviceNum)
 	if err != nil {
-		return nil, fmt.Errorf("SCSI address: %w", err)
+		return windows.InvalidHandle, scsiAddress{}, "", fmt.Errorf("SCSI address: %w", err)
 	}
-
-	// Abrir el adaptador SCSI (\\.\ScsiN:), no el disco físico
 	scsiPath := fmt.Sprintf(`\\.\Scsi%d:`, addr.portNumber)
 	scsiPathPtr, err := windows.UTF16PtrFromString(scsiPath)
 	if err != nil {
-		return nil, fmt.Errorf("path SCSI: %w", err)
+		return windows.InvalidHandle, scsiAddress{}, scsiPath, fmt.Errorf("path SCSI: %w", err)
 	}
 	h, err := windows.CreateFile(scsiPathPtr,
 		windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return nil, fmt.Errorf("abrir %s: %w", scsiPath, err)
+		return windows.InvalidHandle, scsiAddress{}, scsiPath, fmt.Errorf("abrir %s: %w", scsiPath, err)
+	}
+	return h, addr, scsiPath, nil
+}
+
+// buildIntelRstSRB rellena los campos SRB e INTEL_NVME_PAYLOAD comunes en buf.
+// buf debe tener tamaño intelRstBufSize. DataBuffer[0:512] se rellena con sentinel 0xA5.
+func buildIntelRstSRB(buf []byte, pathId byte, opcode byte, nsid, cdw10 uint32) {
+	// SRB_IO_CONTROL
+	binary.LittleEndian.PutUint32(buf[0:], srbIoControlSize)
+	copy(buf[4:12], []byte(intelRstSig))
+	binary.LittleEndian.PutUint32(buf[12:], 10)
+	binary.LittleEndian.PutUint32(buf[16:], intelRstControlCode)
+	binary.LittleEndian.PutUint32(buf[24:], intelPayloadSize+intelDataBufSize)
+	// INTEL_NVME_PAYLOAD
+	buf[offVersion] = 1
+	buf[offPathId]  = pathId
+	binary.LittleEndian.PutUint32(buf[offNvmeCDW0:], uint32(opcode))
+	binary.LittleEndian.PutUint32(buf[offNvmeNSID:], nsid)
+	binary.LittleEndian.PutUint32(buf[offNvmeCDW10:], cdw10)
+	binary.LittleEndian.PutUint32(buf[offParamBufLen:], srbIoControlSize+intelPayloadSize)
+	binary.LittleEndian.PutUint32(buf[offReturnBufLen:], intelDataBufSize)
+	// Sentinel en DataBuffer: si el driver no lo sobrescribe lo detectamos.
+	for i := offDataBuffer; i < offDataBuffer+512; i++ {
+		buf[i] = 0xA5
+	}
+}
+
+// readNvmeHealthLogIntelRST lee el Health Information Log mediante IOCTL_SCSI_MINIPORT
+// con el protocolo Intel RST "IntelNvm" (CDI AtaSmart.cpp GetSmartAttributeNVMeIntelRst).
+// Si DeviceIoControl tiene éxito los datos son procesados independientemente de ReturnCode
+// (CDI tampoco verifica ese campo). Se valida que el buffer haya sido sobrescrito.
+func readNvmeHealthLogIntelRST(deviceNum string) (*nvmeHealthLog, error) {
+	h, addr, scsiPath, err := openIntelRstHandle(deviceNum)
+	if err != nil {
+		return nil, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck
 
 	buf := make([]byte, intelRstBufSize)
-
-	// ── SRB_IO_CONTROL (offsets 0–27) ─────────────────────────────────────────
-	binary.LittleEndian.PutUint32(buf[0:], srbIoControlSize)                   // HeaderLength
-	copy(buf[4:12], []byte(intelRstSig))                                        // Signature "IntelNvm"
-	binary.LittleEndian.PutUint32(buf[12:], 10)                                 // Timeout = 10
-	binary.LittleEndian.PutUint32(buf[16:], intelRstControlCode)               // ControlCode
-	// ReturnCode[20:24] = 0 (output)
-	binary.LittleEndian.PutUint32(buf[24:], intelPayloadSize+intelDataBufSize) // Length
-
-	// ── INTEL_NVME_PAYLOAD (offsets 28–163) ───────────────────────────────────
-	buf[offVersion] = 1              // Version = 1
-	buf[offPathId] = addr.pathId     // PathId (de GetScsiAddress)
-	// TargetID y Lun = 0
-
-	// ── NVME_CMD (offsets 32–95) ───────────────────────────────────────────────
-	binary.LittleEndian.PutUint32(buf[offNvmeCDW0:], 0x00000002) // CDW0: opcode=0x02 (Get Log Page)
-	binary.LittleEndian.PutUint32(buf[offNvmeNSID:], 0xFFFFFFFF) // NSID = todos
-	// _Rsvd, MPTR, PRP1, PRP2 = 0 (el driver los rellena)
-	// CDW10: LID=0x02, NUMD=0x7F (127 DWORDs → 512 bytes)
-	binary.LittleEndian.PutUint32(buf[offNvmeCDW10:], 0x007F0002)
-
-	// ── Campos de Payload tras NVME_CMD (offsets 96–163) ──────────────────────
-	// CplEntry[4] = 0 (output), QueueId = 0
-	binary.LittleEndian.PutUint32(buf[offParamBufLen:], srbIoControlSize+intelPayloadSize) // = 164 = 0xA4
-	binary.LittleEndian.PutUint32(buf[offReturnBufLen:], intelDataBufSize)                // = 0x1000
+	// GET_LOG_PAGE (opcode=0x02), NSID=ALL, LID=2 NUMD=0x7F → 512 bytes
+	buildIntelRstSRB(buf, addr.pathId, 0x02, 0xFFFFFFFF, 0x007F0002)
 
 	var bytesReturned uint32
 	if err := windows.DeviceIoControl(h, ioctlScsiMiniport,
 		&buf[0], intelRstBufSize, &buf[0], intelRstBufSize, &bytesReturned, nil); err != nil {
 		return nil, fmt.Errorf("Intel RST miniport NVMe (%s): %w", scsiPath, err)
 	}
-	// CDI (MIT) no verifica SRB.ReturnCode: si DeviceIoControl tiene éxito, los datos son válidos.
-	return parseNvmeHealthLog(buf[offDataBuffer:]), nil
+	data := buf[offDataBuffer:]
+	if err := validateNvmeHealthLog(data); err != nil {
+		return nil, fmt.Errorf("Intel RST health log inválido (%s): %w", scsiPath, err)
+	}
+	return parseNvmeHealthLog(data), nil
+}
+
+// readNvmeIdentifyIntelRST lee IDENTIFY CONTROLLER (opcode=0x06, CNS=1) mediante
+// Intel RST miniport y devuelve serial y modelo del disco.
+func readNvmeIdentifyIntelRST(deviceNum string) (*nvmeIdentify, error) {
+	h, addr, scsiPath, err := openIntelRstHandle(deviceNum)
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck
+
+	buf := make([]byte, intelRstBufSize)
+	// IDENTIFY CONTROLLER: opcode=0x06, NSID=0, CDW10=1 (CNS=1)
+	buildIntelRstSRB(buf, addr.pathId, 0x06, 0, 0x00000001)
+
+	var bytesReturned uint32
+	if err := windows.DeviceIoControl(h, ioctlScsiMiniport,
+		&buf[0], intelRstBufSize, &buf[0], intelRstBufSize, &bytesReturned, nil); err != nil {
+		return nil, fmt.Errorf("Intel RST IDENTIFY (%s): %w", scsiPath, err)
+	}
+	data := buf[offDataBuffer:]
+	serial, model, err := validateNvmeIdentify(data)
+	if err != nil {
+		return nil, fmt.Errorf("Intel RST IDENTIFY inválido (%s): %w", scsiPath, err)
+	}
+	return &nvmeIdentify{Serial: serial, Model: model}, nil
+}
+
+// ─── Validación de respuestas (salvaguardas por no verificar ReturnCode) ───────
+
+const nvmeSentinel = byte(0xA5)
+
+// validateNvmeHealthLog comprueba que el buffer del Health Log ha sido sobrescrito
+// por el driver y contiene valores plausibles.
+func validateNvmeHealthLog(b []byte) error {
+	if len(b) < 10 {
+		return fmt.Errorf("buffer demasiado corto (%d bytes)", len(b))
+	}
+	n := 512
+	if len(b) < n {
+		n = len(b)
+	}
+	allSentinel, allZero := true, true
+	for _, v := range b[:n] {
+		if v != nvmeSentinel {
+			allSentinel = false
+		}
+		if v != 0 {
+			allZero = false
+		}
+		if !allSentinel && !allZero {
+			break
+		}
+	}
+	if allSentinel {
+		return fmt.Errorf("buffer no sobrescrito (patrón 0xA5): driver no respondió")
+	}
+	if allZero {
+		return fmt.Errorf("buffer todo ceros: datos no disponibles")
+	}
+	// Temperatura compuesta bytes 1-2: uint16 Kelvin
+	tempK := uint16(b[1]) | uint16(b[2])<<8
+	if tempK < 200 || tempK > 400 {
+		return fmt.Errorf("temperatura fuera de rango: %dK (esperado 200-400 K)", tempK)
+	}
+	if b[3] > 100 {
+		return fmt.Errorf("available_spare=%d%%>100%%", b[3])
+	}
+	return nil
+}
+
+// validateNvmeIdentify comprueba que el buffer de IDENTIFY CONTROLLER ha sido
+// sobrescrito y contiene un número de serie ASCII imprimible y no vacío.
+func validateNvmeIdentify(b []byte) (serial, model string, err error) {
+	if len(b) < 64 {
+		return "", "", fmt.Errorf("buffer demasiado corto (%d bytes)", len(b))
+	}
+	allSentinel := true
+	for _, v := range b[:64] {
+		if v != nvmeSentinel {
+			allSentinel = false
+			break
+		}
+	}
+	if allSentinel {
+		return "", "", fmt.Errorf("buffer no sobrescrito (patrón 0xA5)")
+	}
+	// NVMe IDENTIFY CONTROLLER: bytes 4-23 = Serial Number, 24-63 = Model Number
+	serial = strings.TrimSpace(string(b[4:24]))
+	model = strings.TrimSpace(string(b[24:64]))
+	if serial == "" {
+		return "", "", fmt.Errorf("número de serie vacío")
+	}
+	for _, c := range serial {
+		if c < 0x20 || c > 0x7E {
+			return "", "", fmt.Errorf("serial contiene bytes no ASCII imprimibles")
+		}
+	}
+	return serial, model, nil
 }
 
 // ─── Parser del Health Information Log ───────────────────────────────────────

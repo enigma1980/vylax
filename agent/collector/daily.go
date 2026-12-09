@@ -110,14 +110,25 @@ func collectDiskHealth() []report.DiskHealth {
 			}
 		}
 
-		// Para NVMe: intentar obtener el serial real del hardware (puede diferir del MSFT).
+		// Para NVMe: obtener serial y modelo reales del hardware (pueden diferir del MSFT).
+		// Prioridad: 1) IDENTIFY_CTRL Intel RST  2) STORAGE_DEVICE_DESCRIPTOR  3) MSFT.
 		serialWindows := ""
+		nvmeModel := ""
 		if d.BusType == busTypeNVMe && d.DeviceId != "" {
-			if realSerial := readRealSerial(d.DeviceId); realSerial != "" && realSerial != serial {
+			if id, err := readNvmeIdentifyIntelRST(d.DeviceId); err == nil {
+				nvmeModel = id.Model
+				log.Printf("info daily: NVMe Intel RST disco %s → serial=%s modelo=%s",
+					d.DeviceId, id.Serial, id.Model)
+				if id.Serial != serial {
+					serialWindows = serial
+					serial = id.Serial
+				}
+			} else if realSerial := readRealSerial(d.DeviceId); realSerial != "" && realSerial != serial {
 				serialWindows = serial
 				serial = realSerial
 			}
 		}
+		_ = nvmeModel // registrado en log; disponible para campos futuros
 
 		dh := report.DiskHealth{
 			Serial:         serial,
