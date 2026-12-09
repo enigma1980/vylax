@@ -27,17 +27,31 @@ const (
 // ─── Constantes Intel RST miniport ───────────────────────────────────────────
 
 const (
-	ioctlScsiMiniport       uint32 = 0x0004D008
-	intelRstControlCode     uint32 = 0xE0002000
-	intelRstSig                    = "NvmeMini" // 8 bytes exactos
-	srbIoControlSize        uint32 = 28         // sizeof(SRB_IO_CONTROL)
-	intelVendorSpecificSize        = 6 * 4      // VendorSpecific[6] DWORDs = 24 bytes
-	nvmeAdminCmdSize               = 16 * 4     // NVMeCmd[16] DWORDs = 64 bytes
-	nvmeCplEntrySize               = 4 * 4      // CplEntry[4] DWORDs = 16 bytes
-	// Tras SRB+VendorSpecific+NVMeCmd+CplEntry: campos de control (5×4=20 bytes) + DataBuffer
-	intelRstDataOffset = srbIoControlSize + intelVendorSpecificSize + nvmeAdminCmdSize + nvmeCplEntrySize + 5*4
-	// = 28 + 24 + 64 + 16 + 20 = 152 bytes hasta el DataBuffer
-	intelRstBufSize = intelRstDataOffset + sizeNvmeHealthLog // = 664 bytes
+	// IOCTL_SCSI_GET_ADDRESS = CTL_CODE(FILE_DEVICE_CONTROLLER=4, 0x0406, 0, 0)
+	ioctlScsiGetAddress uint32 = 0x00041018
+	// IOCTL_SCSI_MINIPORT = CTL_CODE(FILE_DEVICE_CONTROLLER=4, 0x0402, 0, FILE_READ|FILE_WRITE)
+	ioctlScsiMiniport uint32 = 0x0004D008
+	// IOCTL_INTEL_NVME_PASS_THROUGH = CTL_CODE(0xf000, 0xA02, METHOD_BUFFERED, FILE_ANY_ACCESS)
+	intelRstControlCode uint32 = 0xF0002808
+	intelRstSig                = "IntelNvm" // 8 bytes exactos
+
+	srbIoControlSize uint32 = 28   // sizeof(SRB_IO_CONTROL)
+	intelPayloadSize uint32 = 136  // sizeof(INTEL_NVME_PAYLOAD)
+	intelDataBufSize uint32 = 4096 // DataBuffer[0x1000]
+	// Total INTEL_NVME_PASS_THROUGH = SRB + Payload + DataBuffer
+	intelRstBufSize = srbIoControlSize + intelPayloadSize + intelDataBufSize // = 4260 bytes
+
+	// Offsets absolutos dentro del buffer (con #pragma pack(1))
+	offVersion        = 28  // Payload.Version (BYTE)
+	offPathId         = 29  // Payload.PathId (BYTE)
+	offNvmeCDW0       = 32  // NVME_CMD.CDW0 (opcode en byte 32)
+	offNvmeNSID       = 36  // NVME_CMD.NSID
+	offNvmeCDW10      = 72  // NVME_CMD.u.GET_LOG_PAGE.CDW10
+	offCplEntry       = 96  // CplEntry[4]
+	offQueueId        = 112 // QueueId
+	offParamBufLen    = 116 // ParamBufLen
+	offReturnBufLen   = 120 // ReturnBufferLen
+	offDataBuffer     = 164 // DataBuffer (= 0xA4)
 )
 
 // ─── Tipo resultado ───────────────────────────────────────────────────────────
@@ -57,9 +71,6 @@ type nvmeHealthLog struct {
 
 // ─── Lector de serial real (STORAGE_DEVICE_DESCRIPTOR) ───────────────────────
 
-// readRealSerial devuelve el número de serie que reporta el hardware directamente
-// (distinto del identificador Windows de MSFT_PhysicalDisk.SerialNumber).
-// Devuelve "" si no es posible leerlo o está vacío.
 func readRealSerial(deviceNum string) string {
 	h, err := openPhysDrive(deviceNum, windows.GENERIC_READ)
 	if err != nil {
@@ -70,7 +81,7 @@ func readRealSerial(deviceNum string) string {
 	const bufSize uint32 = 512
 	buf := make([]byte, bufSize)
 	binary.LittleEndian.PutUint32(buf[0:], storageDeviceProperty) // PropertyId
-	// QueryType = 0, ya es 0 tras make
+	// QueryType[4:] = 0 ya inicializado
 
 	var bytesReturned uint32
 	if err := windows.DeviceIoControl(h, ioctlStorageQueryProperty,
@@ -81,21 +92,16 @@ func readRealSerial(deviceNum string) string {
 		return ""
 	}
 
-	// STORAGE_DEVICE_DESCRIPTOR layout (offsets en bytes):
-	// 24: SerialNumberOffset (uint32) → posición dentro del buffer de la cadena ASCII
-	// 16: ProductIdOffset (uint32)    → modelo
+	// STORAGE_DEVICE_DESCRIPTOR: offset 24 = SerialNumberOffset
 	serialOff := binary.LittleEndian.Uint32(buf[24:28])
 	if serialOff == 0 || serialOff >= bufSize {
 		return ""
 	}
-	serial := readNullTerminatedASCII(buf[serialOff:])
-	return strings.TrimSpace(serial)
+	return strings.TrimSpace(readNullTerminatedASCII(buf[serialOff:]))
 }
 
 // ─── Método 1: IOCTL estándar Windows NVMe ───────────────────────────────────
 
-// readNvmeHealthLogStd lee el Health Information Log usando el IOCTL estándar de Windows.
-// Falla con "Incorrect function" (ERROR_INVALID_FUNCTION) en Intel RST/VMD.
 func readNvmeHealthLogStd(deviceNum string) (*nvmeHealthLog, error) {
 	h, err := openPhysDrive(deviceNum, windows.GENERIC_READ)
 	if err != nil {
@@ -103,12 +109,10 @@ func readNvmeHealthLogStd(deviceNum string) (*nvmeHealthLog, error) {
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck
 
-	// Buffer: 8 (STORAGE_PROPERTY_QUERY) + 40 (STORAGE_PROTOCOL_SPECIFIC_DATA) + 512 datos
 	const bufSize = 8 + sizeProtocolSpecificData + sizeNvmeHealthLog
 	buf := make([]byte, bufSize)
 
-	binary.LittleEndian.PutUint32(buf[0:], storageDeviceProtocolSpecificProp) // PropertyId
-	// QueryType[4:] = 0 ya inicializado
+	binary.LittleEndian.PutUint32(buf[0:], storageDeviceProtocolSpecificProp)
 	const off = 8
 	binary.LittleEndian.PutUint32(buf[off+0:], protocolTypeNvme)
 	binary.LittleEndian.PutUint32(buf[off+4:], nvmeDataTypeLogPage)
@@ -127,70 +131,103 @@ func readNvmeHealthLogStd(deviceNum string) (*nvmeHealthLog, error) {
 
 // ─── Método 2: Intel RST/VMD miniport pass-through ───────────────────────────
 
-// readNvmeHealthLogIntelRST lee el Health Information Log mediante IOCTL_SCSI_MINIPORT
-// con la firma Intel RST "NvmeMini". Funciona con controladores Intel RST 19.x/VMD.
-//
-// Buffer (664 bytes):
-//
-//	[SRB_IO_CONTROL 28][VendorSpecific 24][NVMeCmd 64][CplEntry 16]
-//	[Direction 4][QueueId 4][DataBufLen 4][MetaLen 4][RetBufLen 4]
-//	[DataBuffer 512]
-func readNvmeHealthLogIntelRST(deviceNum string) (*nvmeHealthLog, error) {
-	// IOCTL_SCSI_MINIPORT requiere acceso de lectura/escritura.
+// scsiAddress contiene la dirección SCSI de un dispositivo.
+type scsiAddress struct {
+	portNumber byte
+	pathId     byte
+	targetId   byte
+	lun        byte
+}
+
+// getScsiAddress obtiene la dirección SCSI de \\.\PhysicalDriveN.
+// Replica exactamente CAtaSmart::GetScsiAddress de CrystalDiskInfo.
+func getScsiAddress(deviceNum string) (scsiAddress, error) {
 	h, err := openPhysDrive(deviceNum, windows.GENERIC_READ|windows.GENERIC_WRITE)
 	if err != nil {
-		return nil, fmt.Errorf("abrir PhysicalDrive%s (RST): %w", deviceNum, err)
+		return scsiAddress{}, fmt.Errorf("abrir PhysicalDrive%s: %w", deviceNum, err)
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck
+
+	// SCSI_ADDRESS: Length(4) + PortNumber(1) + PathId(1) + TargetId(1) + Lun(1) = 8 bytes
+	var buf [8]byte
+	var bytesReturned uint32
+	if err := windows.DeviceIoControl(h, ioctlScsiGetAddress,
+		nil, 0, &buf[0], 8, &bytesReturned, nil); err != nil {
+		return scsiAddress{}, fmt.Errorf("IOCTL_SCSI_GET_ADDRESS: %w", err)
+	}
+	return scsiAddress{
+		portNumber: buf[4],
+		pathId:     buf[5],
+		targetId:   buf[6],
+		lun:        buf[7],
+	}, nil
+}
+
+// readNvmeHealthLogIntelRST lee el Health Information Log mediante IOCTL_SCSI_MINIPORT
+// con el protocolo Intel RST "IntelNvm". Abre \\.\ScsiN: (el adaptador SCSI),
+// replica exactamente CAtaSmart::GetSmartAttributeNVMeIntelRst de CrystalDiskInfo.
+func readNvmeHealthLogIntelRST(deviceNum string) (*nvmeHealthLog, error) {
+	addr, err := getScsiAddress(deviceNum)
+	if err != nil {
+		return nil, fmt.Errorf("SCSI address: %w", err)
+	}
+
+	// Abrir el adaptador SCSI (\\.\ScsiN:), no el disco físico
+	scsiPath := fmt.Sprintf(`\\.\Scsi%d:`, addr.portNumber)
+	scsiPathPtr, err := windows.UTF16PtrFromString(scsiPath)
+	if err != nil {
+		return nil, fmt.Errorf("path SCSI: %w", err)
+	}
+	h, err := windows.CreateFile(scsiPathPtr,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("abrir %s: %w", scsiPath, err)
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck
 
 	buf := make([]byte, intelRstBufSize)
 
 	// ── SRB_IO_CONTROL (offsets 0–27) ─────────────────────────────────────────
-	binary.LittleEndian.PutUint32(buf[0:], srbIoControlSize)                              // HeaderLength
-	copy(buf[4:12], []byte(intelRstSig))                                                   // Signature "NvmeMini"
-	binary.LittleEndian.PutUint32(buf[12:], 2)                                             // Timeout
-	binary.LittleEndian.PutUint32(buf[16:], intelRstControlCode)                           // ControlCode
-	// ReturnCode[20:24] = 0 (output), ya inicializado
-	binary.LittleEndian.PutUint32(buf[24:], intelRstBufSize-srbIoControlSize) // Length
+	binary.LittleEndian.PutUint32(buf[0:], srbIoControlSize)                   // HeaderLength
+	copy(buf[4:12], []byte(intelRstSig))                                        // Signature "IntelNvm"
+	binary.LittleEndian.PutUint32(buf[12:], 10)                                 // Timeout = 10
+	binary.LittleEndian.PutUint32(buf[16:], intelRstControlCode)               // ControlCode
+	// ReturnCode[20:24] = 0 (output)
+	binary.LittleEndian.PutUint32(buf[24:], intelPayloadSize+intelDataBufSize) // Length
 
-	// ── VendorSpecific[6] (offsets 28–51) : zeros ─────────────────────────────
+	// ── INTEL_NVME_PAYLOAD (offsets 28–163) ───────────────────────────────────
+	buf[offVersion] = 1              // Version = 1
+	buf[offPathId] = addr.pathId     // PathId (de GetScsiAddress)
+	// TargetID y Lun = 0
 
-	// ── NVMeCmd[16] (offsets 52–115) ──────────────────────────────────────────
-	// NVMe Admin Command: Get Log Page (opcode 0x02)
-	const cmdOff = 28 + intelVendorSpecificSize // = 52
-	binary.LittleEndian.PutUint32(buf[cmdOff+0:], 0x00010002) // DW0: CID=1, opcode=0x02
-	binary.LittleEndian.PutUint32(buf[cmdOff+4:], 0xFFFFFFFF) // DW1: NSID = todos
-	// DW2–DW9 (offsets 60–91): zeros (PRP/MPTR, driver los rellena)
-	// DW10 (offset 92): CDW10 = LID=0x02 | NUMDL=0x7F (127 DWORDs → 512 bytes)
-	binary.LittleEndian.PutUint32(buf[cmdOff+40:], 0x007F0002) // CDW10
-	// DW11–DW15 (offsets 96–115): zeros
+	// ── NVME_CMD (offsets 32–95) ───────────────────────────────────────────────
+	binary.LittleEndian.PutUint32(buf[offNvmeCDW0:], 0x00000002) // CDW0: opcode=0x02 (Get Log Page)
+	binary.LittleEndian.PutUint32(buf[offNvmeNSID:], 0xFFFFFFFF) // NSID = todos
+	// _Rsvd, MPTR, PRP1, PRP2 = 0 (el driver los rellena)
+	// CDW10: LID=0x02, NUMD=0x7F (127 DWORDs → 512 bytes)
+	binary.LittleEndian.PutUint32(buf[offNvmeCDW10:], 0x007F0002)
 
-	// ── CplEntry[4] (offsets 116–131): zeros (output) ─────────────────────────
-
-	// ── Campos de control (offsets 132–151) ───────────────────────────────────
-	const ctrlOff = 28 + intelVendorSpecificSize + nvmeAdminCmdSize + nvmeCplEntrySize // = 132
-	binary.LittleEndian.PutUint32(buf[ctrlOff+0:], 2)   // Direction = NVME_FROM_DEVICE_TO_HOST
-	binary.LittleEndian.PutUint32(buf[ctrlOff+4:], 0)   // QueueId = admin queue
-	binary.LittleEndian.PutUint32(buf[ctrlOff+8:], 512)  // DataBufferLen
-	binary.LittleEndian.PutUint32(buf[ctrlOff+12:], 0)  // MetaDataLen
-	binary.LittleEndian.PutUint32(buf[ctrlOff+16:], 512) // ReturnBufferLen
+	// ── Campos de Payload tras NVME_CMD (offsets 96–163) ──────────────────────
+	// CplEntry[4] = 0 (output), QueueId = 0
+	binary.LittleEndian.PutUint32(buf[offParamBufLen:], srbIoControlSize+intelPayloadSize) // = 164 = 0xA4
+	binary.LittleEndian.PutUint32(buf[offReturnBufLen:], intelDataBufSize)                // = 0x1000
 
 	var bytesReturned uint32
 	if err := windows.DeviceIoControl(h, ioctlScsiMiniport,
 		&buf[0], intelRstBufSize, &buf[0], intelRstBufSize, &bytesReturned, nil); err != nil {
-		return nil, fmt.Errorf("Intel RST miniport NVMe: %w", err)
+		return nil, fmt.Errorf("Intel RST miniport NVMe (%s): %w", scsiPath, err)
 	}
 	// Verificar ReturnCode del SRB_IO_CONTROL
 	if rc := binary.LittleEndian.Uint32(buf[20:24]); rc != 0 {
 		return nil, fmt.Errorf("Intel RST miniport: ReturnCode=%d", rc)
 	}
-	return parseNvmeHealthLog(buf[intelRstDataOffset:]), nil
+	return parseNvmeHealthLog(buf[offDataBuffer:]), nil
 }
 
 // ─── Parser del Health Information Log ───────────────────────────────────────
 
-// parseNvmeHealthLog extrae los campos del NVMe Health Information Log.
-// Formato según NVMe Base Spec §5.14.1.2 (Log Page 02h).
 func parseNvmeHealthLog(b []byte) *nvmeHealthLog {
 	if len(b) < 176 {
 		return &nvmeHealthLog{}
@@ -207,17 +244,15 @@ func parseNvmeHealthLog(b []byte) *nvmeHealthLog {
 	h.AvailableSpare = int(b[3])
 	h.PercentageUsed = int(b[5])
 
-	// Campos de 128 bits (16 bytes) LE; tomamos los primeros 8 bytes.
-	// DataUnitsRead    bytes 32-47  → unidades de 512 KB → /2048 para GB
-	// DataUnitsWritten bytes 48-63
-	// PowerOnHours     bytes 128-143
-	// UnsafeShutdowns  bytes 144-159
-	// MediaErrors      bytes 160-175
-	h.DataUnitsReadGB    = binary.LittleEndian.Uint64(b[32:40]) / 2048
-	h.DataUnitsWrittenGB = binary.LittleEndian.Uint64(b[48:56]) / 2048
-	h.PowerOnHours       = binary.LittleEndian.Uint64(b[128:136])
-	h.UnsafeShutdowns    = binary.LittleEndian.Uint64(b[144:152])
-	h.MediaErrors        = binary.LittleEndian.Uint64(b[160:168])
+	// NVMe spec: 1 Data Unit = 1000 × 512 bytes = 512.000 bytes
+	// Para GiB: unidades × 512.000 / 1.073.741.824
+	raw := binary.LittleEndian.Uint64(b[32:40]) // DataUnitsRead (128-bit LE, tomamos 8 bytes)
+	h.DataUnitsReadGB = raw * 512000 / 1073741824
+	raw = binary.LittleEndian.Uint64(b[48:56]) // DataUnitsWritten
+	h.DataUnitsWrittenGB = raw * 512000 / 1073741824
+	h.PowerOnHours   = binary.LittleEndian.Uint64(b[128:136])
+	h.UnsafeShutdowns = binary.LittleEndian.Uint64(b[144:152])
+	h.MediaErrors     = binary.LittleEndian.Uint64(b[160:168])
 	return h
 }
 
@@ -236,7 +271,6 @@ func openPhysDrive(deviceNum string, access uint32) (windows.Handle, error) {
 	)
 }
 
-// readNullTerminatedASCII lee bytes hasta el primer 0x00.
 func readNullTerminatedASCII(b []byte) string {
 	for i, c := range b {
 		if c == 0 {
