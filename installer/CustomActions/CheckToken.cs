@@ -17,52 +17,62 @@ namespace Guaitiq.Installer
         [CustomAction]
         public static ActionResult UICheckToken(Session session)
         {
-            session.Log("UICheckToken: inicio");
-
-            string token  = session["TOKEN"];
-            string server = session["SERVER"];
-
-            // Limpiar resultado anterior para evitar que un check exitoso
-            // anterior aparezca como válido si el nuevo check falla.
-            session["CHECK_OK"]  = "";
-            session["CHECK_MSG"] = "";
-
-            // ── Validaciones locales ────────────────────────────────────────────
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                session["CHECK_MSG"] = "Introduce un token de alta";
-                return ActionResult.Success;
-            }
-
-            if (string.IsNullOrWhiteSpace(server))
-            {
-                session["CHECK_MSG"] = "Introduce la dirección del servidor";
-                return ActionResult.Success;
-            }
-
-            // http:// solo permitido para localhost (igual que el agente)
-            if (server.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-            {
-                bool isLocalhost =
-                    server.StartsWith("http://localhost",  StringComparison.OrdinalIgnoreCase) ||
-                    server.StartsWith("http://127.0.0.1",  StringComparison.OrdinalIgnoreCase) ||
-                    server.StartsWith("http://[::1]",      StringComparison.OrdinalIgnoreCase);
-
-                if (!isLocalhost)
-                {
-                    session["CHECK_MSG"] = "El servidor debe usar HTTPS (http:// solo está permitido para localhost)";
-                    return ActionResult.Success;
-                }
-            }
-            else if (!server.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            {
-                session["CHECK_MSG"] = "La dirección del servidor debe empezar por https:// o http://localhost";
-                return ActionResult.Success;
-            }
-
-            // ── Llamada HTTP ────────────────────────────────────────────────────
             try
             {
+                session.Log("UICheckToken: inicio");
+
+                string token  = session["TOKEN"];
+                string server = session["SERVER"];
+
+                session.Log("UICheckToken: servidor=" + server
+                    + " token_len=" + (token == null ? "null" : token.Length.ToString()));
+
+                // Limpiar resultado anterior para evitar que un check exitoso
+                // anterior aparezca como válido si el nuevo check falla.
+                session["CHECK_OK"]  = "";
+                session["CHECK_MSG"] = "";
+
+                // ── Validaciones locales ────────────────────────────────────────
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    session["CHECK_MSG"] = "Introduce un token de alta";
+                    session.Log("UICheckToken: fin — token vacío");
+                    return ActionResult.Success;
+                }
+
+                if (string.IsNullOrWhiteSpace(server))
+                {
+                    session["CHECK_MSG"] = "Introduce la dirección del servidor";
+                    session.Log("UICheckToken: fin — servidor vacío");
+                    return ActionResult.Success;
+                }
+
+                // http:// solo permitido para localhost (igual que el agente)
+                if (server.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool isLocalhost =
+                        server.StartsWith("http://localhost",  StringComparison.OrdinalIgnoreCase) ||
+                        server.StartsWith("http://127.0.0.1",  StringComparison.OrdinalIgnoreCase) ||
+                        server.StartsWith("http://[::1]",      StringComparison.OrdinalIgnoreCase);
+
+                    if (!isLocalhost)
+                    {
+                        session["CHECK_MSG"] = "El servidor debe usar HTTPS (http:// solo está permitido para localhost)";
+                        session.Log("UICheckToken: fin — http no localhost rechazado");
+                        return ActionResult.Success;
+                    }
+                }
+                else if (!server.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    session["CHECK_MSG"] = "La dirección del servidor debe empezar por https:// o http://localhost";
+                    session.Log("UICheckToken: fin — esquema no válido");
+                    return ActionResult.Success;
+                }
+
+                // ── Llamada HTTP ────────────────────────────────────────────────
+                string url = server.TrimEnd('/') + "/v1/enroll/check";
+                session.Log("UICheckToken: llamando " + url);
+
                 // Forzar TLS 1.2 (mínimo aceptable; .NET 4.8 admite también 1.3)
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
 
@@ -70,7 +80,6 @@ namespace Guaitiq.Installer
                 {
                     client.Timeout = TimeSpan.FromSeconds(10);
 
-                    string url = server.TrimEnd('/') + "/v1/enroll/check";
                     // El token NO se pasa a session.Log() en ningún momento.
                     string body = string.Format(
                         "{{\"schema_version\":1,\"enrollment_token\":\"{0}\"}}",
@@ -82,6 +91,8 @@ namespace Guaitiq.Installer
                         string responseBody = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                         int statusCode = (int)response.StatusCode;
 
+                        session.Log("UICheckToken: HTTP " + statusCode);
+
                         switch (statusCode)
                         {
                             case 200:
@@ -89,6 +100,9 @@ namespace Guaitiq.Installer
                                 string scope      = ExtractJsonString(responseBody, "scope");
                                 string clientName = ExtractJsonString(responseBody, "client_name");
                                 string siteName   = ExtractJsonString(responseBody, "site_name");
+
+                                session.Log("UICheckToken: 200 scope=" + scope
+                                    + " client=" + clientName + " site=" + siteName);
 
                                 string msg;
                                 switch (scope)
@@ -119,12 +133,14 @@ namespace Guaitiq.Installer
                                 session["CHECK_MSG"] = "Demasiados intentos. Espera unos minutos y vuelve a probar";
                                 break;
                             default:
-                                session.Log("UICheckToken: estado HTTP inesperado " + statusCode);
                                 session["CHECK_MSG"] = "No se puede conectar con el servidor. Comprueba la dirección y la conexión";
                                 break;
                         }
                     }
                 }
+
+                session.Log("UICheckToken: fin — CHECK_OK=" + session["CHECK_OK"]
+                    + " CHECK_MSG=" + session["CHECK_MSG"]);
             }
             catch (Exception ex)
             {
