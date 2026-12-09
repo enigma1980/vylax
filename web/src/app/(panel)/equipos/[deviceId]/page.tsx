@@ -36,6 +36,8 @@ const EVENT_LABEL: Record<string, string> = {
   boot:              'Arranque',
   service_stopped:   'Servicio detenido',
   service_started:   'Servicio iniciado',
+  started:           'Agente iniciado',
+  uninstall:         'Desinstalación',
 };
 
 const EVENT_DOT: Record<string, string> = {
@@ -52,6 +54,8 @@ const EVENT_DOT: Record<string, string> = {
   system_resume:     BLUE,
   resume:            BLUE,
   service_stopped:   '#FBBF24',
+  started:           GREEN,
+  uninstall:         '#F87171',
 };
 
 const CHECK_COLOR: Record<string, string> = {
@@ -422,7 +426,7 @@ export default async function EquipoPage({
     : secRing.result.color === 'warn' || perfRing.result.color === 'warn' ? 'warn' : 'ok';
 
   const autoStopped = device.services?.auto_not_running ?? [];
-  const critStopped = (device.services?.critical ?? []).filter(s => s.state !== 'Running');
+  const critStopped = (device.services?.critical ?? []).filter(s => s.state.toLowerCase() !== 'running');
   const stoppedServices: Array<{ name: string; display_name?: string }> = [
     ...autoStopped,
     ...critStopped,

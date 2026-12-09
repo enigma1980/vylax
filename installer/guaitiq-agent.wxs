@@ -217,14 +217,6 @@
     <!-- ══════════════════════════════════════════════════════════════════════
          SECUENCIAS
          ══════════════════════════════════════════════════════════════════════ -->
-    <!-- TERMS_VERSION se fija en la secuencia UI (donde LicenseAccepted está   -->
-    <!-- disponible). Al ser Secure="yes" pasa sola a la secuencia elevada.    -->
-    <InstallUISequence>
-      <Custom Action="CA_SetTermsVersion"
-              Before="ExecuteAction"
-              Condition="LicenseAccepted = &quot;1&quot;" />
-    </InstallUISequence>
-
     <InstallExecuteSequence>
 
       <!-- Verificar token (solo instalacion silenciosa).
@@ -238,6 +230,13 @@
 
       <!-- Marcar modo UI antes de construir el comando de alta. -->
       <Custom Action="CA_SetInstallMode_UI"
+              Before="SetCA_Enroll"
+              Condition="NOT Installed AND UILevel &gt;= 5" />
+
+      <!-- Marcar terms_version="1" cuando el usuario llegó por la UI.
+           La UI obliga a aceptar las condiciones antes del botón Instalar,
+           así que UILevel >= 5 implica que se aceptaron las T&C. -->
+      <Custom Action="CA_SetTermsVersion"
               Before="SetCA_Enroll"
               Condition="NOT Installed AND UILevel &gt;= 5" />
 
