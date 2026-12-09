@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
+    <!-- PlatformTarget=x64: JIT del ensamblado gestionado en x64. -->
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>CustomActions</AssemblyName>
     <Nullable>disable</Nullable>
@@ -23,5 +24,16 @@
          referenciarlo explícitamente al compilar con reference assemblies. -->
     <Reference Include="System.Net.Http" />
   </ItemGroup>
+
+  <!-- El .targets de WiX DTF elige SfxCADll según $(Platform), no PlatformTarget.
+       Sin este Target, Platform=AnyCPU → SfxCA.dll x86 → la CA no conecta con
+       la sesión MSI x64 y el código C# no se ejecuta.
+       Sobrescribimos SfxCADll directamente en tiempo de ejecución del target,
+       cuando MakeSfxCAPath ya está disponible, sin cambiar el path de salida. -->
+  <Target Name="ForceX64Sfx" BeforeTargets="PackCustomAction">
+    <PropertyGroup>
+      <SfxCADll>$(MakeSfxCAPath)x64\SfxCA.dll</SfxCADll>
+    </PropertyGroup>
+  </Target>
 
 </Project>
