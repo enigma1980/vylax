@@ -24,3 +24,8 @@ web/tsconfig.tsbuildinfo
 
 # Binarios del instalador (generados por installer/build.ps1)
 web/public/agent/*.msi
+
+# WiX caché de compilación
+agent/.wix/
+installer/CustomActions/bin/
+installer/CustomActions/obj/

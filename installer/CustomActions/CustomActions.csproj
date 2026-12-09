@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>CustomActions</AssemblyName>
+    <Nullable>disable</Nullable>
+    <LangVersion>8.0</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Proporciona los ensamblados de referencia de .NET 4.8 sin necesitar
+         el Developer Pack instalado. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies"
+                      Version="1.0.3" PrivateAssets="All" />
+    <!-- Incluye WixToolset.Dtf.WindowsInstaller + MakeSfxCA + targets que
+         generan CustomActions.CA.dll automáticamente tras dotnet build. -->
+    <PackageReference Include="WixToolset.Dtf.CustomAction" Version="5.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- HttpClient está en System.Net.Http.dll de .NET Framework; hay que
+         referenciarlo explícitamente al compilar con reference assemblies. -->
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+</Project>

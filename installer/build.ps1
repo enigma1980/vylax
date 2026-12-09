@@ -30,37 +30,45 @@ try {
 # ── 0. Generar imágenes de marca (banner.bmp y background.bmp) ───────────────
 Write-Host "Generando imágenes de marca..."
 Add-Type -AssemblyName System.Drawing
-$logoPng = Join-Path $root "docs\marca\guaitiq-logo-blanco.png"
-$bgColor = [System.Drawing.Color]::FromArgb(255, 7, 9, 28)
 
 function Save-BmpImage($bmp, $path) {
-    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    # El motor MSI requiere BMP de 24 bits; un bitmap 32 bpp (con canal alfa) causa error 2804
+    $bmp24 = New-Object System.Drawing.Bitmap($bmp.Width, $bmp.Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g24 = [System.Drawing.Graphics]::FromImage($bmp24)
+    $g24.DrawImage($bmp, 0, 0)
+    $g24.Dispose()
+    $bmp24.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    $bmp24.Dispose()
 }
 
+# Banner (493x58): fondo BLANCO, símbolo a la derecha
+$simboloPng = Join-Path $root "docs\marca\guaitiq-simbolo.png"
 $banner = New-Object System.Drawing.Bitmap 493, 58
 $g = [System.Drawing.Graphics]::FromImage($banner)
 $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
 $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-$g.Clear($bgColor)
-if (Test-Path $logoPng) {
-    $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoPng).Path)
-    $h = 36; $w = [int]($logo.Width * $h / $logo.Height)
-    $g.DrawImage($logo, 20, [int](($banner.Height - $h) / 2), $w, $h)
-    $logo.Dispose()
+$g.Clear([System.Drawing.Color]::White)
+if (Test-Path $simboloPng) {
+    $simbolo = [System.Drawing.Image]::FromFile((Resolve-Path $simboloPng).Path)
+    $h = 38; $w = [int]($simbolo.Width * $h / $simbolo.Height)
+    $g.DrawImage($simbolo, (493 - $w - 15), [int](($banner.Height - $h) / 2), $w, $h)
+    $simbolo.Dispose()
 }
 $g.Dispose()
 Save-BmpImage $banner (Join-Path $assetsDir "banner.bmp")
 $banner.Dispose()
 
+# Fondo de bienvenida (493x312): fondo BLANCO, logo oscuro arriba a la izquierda
+$logoOscuroPng = Join-Path $root "docs\marca\guaitiq-logo-oscuro.png"
 $background = New-Object System.Drawing.Bitmap 493, 312
 $g = [System.Drawing.Graphics]::FromImage($background)
 $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
 $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-$g.Clear($bgColor)
-if (Test-Path $logoPng) {
-    $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoPng).Path)
-    $w = 240; $h = [int]($logo.Height * $w / $logo.Width)
-    $g.DrawImage($logo, [int](($background.Width - $w) / 2), 80, $w, $h)
+$g.Clear([System.Drawing.Color]::White)
+if (Test-Path $logoOscuroPng) {
+    $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoOscuroPng).Path)
+    $h = 50; $w = [int]($logo.Width * $h / $logo.Height)
+    $g.DrawImage($logo, 20, 20, $w, $h)
     $logo.Dispose()
 }
 $g.Dispose()
@@ -68,7 +76,19 @@ Save-BmpImage $background (Join-Path $assetsDir "background.bmp")
 $background.Dispose()
 Write-Host "Imágenes generadas."
 
-# ── 1. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
+# ── 1. Compilar las Custom Actions en C# (net48 + WixToolset.Dtf) ───────────
+Write-Host "Compilando Custom Actions (C#)..."
+$caDir = Join-Path $PSScriptRoot "CustomActions"
+Push-Location $caDir
+try {
+    dotnet build -c Release --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw "Error compilando Custom Actions." }
+} finally { Pop-Location }
+$caDll = Join-Path $caDir "bin\Release\net48\CustomActions.CA.dll"
+if (-not (Test-Path $caDll)) { throw "CustomActions.CA.dll no encontrado en $caDll." }
+Write-Host "Custom Actions compiladas: $caDll"
+
+# ── 3. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
 Write-Host "Compilando agente..."
 Set-Location $agentDir
 $env:GOOS = "windows"
@@ -78,7 +98,7 @@ go build -ldflags "-H windowsgui -s -w" -o $agentExe .
 if ($LASTEXITCODE -ne 0) { throw "Error compilando el agente." }
 Write-Host "Agente compilado: $agentExe"
 
-# ── 2. Generar el MSI ────────────────────────────────────────────────────────
+# ── 4. Generar el MSI ────────────────────────────────────────────────────────
 Write-Host "Generando MSI..."
 Set-Location $PSScriptRoot
 $wxsFile = Join-Path $PSScriptRoot "guaitiq-agent.wxs"
@@ -98,13 +118,15 @@ if (Test-Path $agentIco) { $wixArgs += @("-d", "AgentIco=$agentIco") }
 #   wix extension add WixToolset.UI.wixext/5.0.2
 $wixArgs += @("-ext", "WixToolset.Util.wixext")
 $wixArgs += @("-ext", "WixToolset.UI.wixext")
+$wixArgs += @("-culture", "es-ES")
+$wixArgs += @("-loc", "es-ES.wxl")
 
 & wix @wixArgs
 if ($LASTEXITCODE -ne 0) { throw "Error generando el MSI." }
 Get-ChildItem $binDir -Filter "*.cab" | Remove-Item -Force
 Write-Host "MSI generado: $msiOut"
 
-# ── 3. Copiar al panel ───────────────────────────────────────────────────────
+# ── 5. Copiar al panel ───────────────────────────────────────────────────────
 $agentPublic = Split-Path $msiDest -Parent
 if (-not (Test-Path $agentPublic)) { New-Item -ItemType Directory -Path $agentPublic | Out-Null }
 Copy-Item $msiOut $msiDest -Force

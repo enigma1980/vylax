@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Localización es-ES para los diálogos del instalador Guaitiq Agent.
+  Sobrescribe los textos del LicenseAgreementDlg estándar de WixUI.
+  WiX v5: los valores van en el atributo Value, no como texto interior.
+-->
+<WixLocalization Culture="es-ES" Language="3082"
+                 xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="LicenseAgreementDlg_Title"
+          Value="Instalación de [ProductName]" />
+  <String Id="LicenseAgreementDlgTitle"
+          Value="{\WixUI_Font_Title}Condiciones de uso y privacidad" />
+  <String Id="LicenseAgreementDlgDescription"
+          Value="Lee y acepta las condiciones para continuar." />
+  <String Id="LicenseAgreementDlgLicenseAcceptedCheckBox"
+          Value="&amp;He leído y acepto las condiciones" />
+</WixLocalization>
