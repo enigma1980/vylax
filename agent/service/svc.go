@@ -151,6 +151,17 @@ func (s *guaitiqSvc) tryPendingEnroll() bool {
 	if s.log != nil {
 		s.log.Printf("alta pendiente completada (device_id=%s)", resp.DeviceID)
 	}
+
+	// Enviar evento installed con install_mode y terms_version (best-effort).
+	if hc, hcErr := client.New(pe.Server, resp.DeviceID, resp.DeviceSecret); hcErr == nil {
+		eventData := map[string]any{
+			"install_mode": pe.InstallMode,
+		}
+		if pe.TermsVersion != "" {
+			eventData["terms_version"] = pe.TermsVersion
+		}
+		sendEventWithTimeout(hc, s.agentVer, "installed", eventData, 10*time.Second, s.log)
+	}
 	return true
 }
 

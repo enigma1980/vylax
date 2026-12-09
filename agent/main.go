@@ -252,9 +252,11 @@ func cmdEnroll(args []string) {
 	diagLogf("enroll: privilegios OK")
 
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
-	server := fs.String("server", "", "URL base del servidor (ej: https://guaitiq.example.com)")
-	token := fs.String("token", "", "token de alta (proporcionado en el panel)")
-	force := fs.Bool("force", false, "sobrescribir credencial existente")
+	server       := fs.String("server",        "", "URL base del servidor (ej: https://guaitiq.example.com)")
+	token        := fs.String("token",         "", "token de alta (proporcionado en el panel)")
+	force        := fs.Bool("force",        false, "sobrescribir credencial existente")
+	installMode  := fs.String("install-mode", "silent", "modo de instalacion: ui|silent")
+	termsVersion := fs.String("terms-version",    "", "version de los terminos aceptados")
 	_ = fs.Parse(args)
 
 	if *server == "" || *token == "" {
@@ -310,7 +312,7 @@ func cmdEnroll(args []string) {
 		// Guardar alta pendiente para que el servicio la reintente al arrancar.
 		// Solo si el token es valido (error de red, no 401).
 		if err != client.ErrEnroll401 {
-			if perr := client.SavePendingEnroll(*token, *server); perr != nil {
+			if perr := client.SavePendingEnroll(*token, *server, *installMode, *termsVersion); perr != nil {
 				diagLogf("enroll: ERROR guardar alta pendiente: %v", perr)
 			} else {
 				diagLogf("enroll: alta pendiente guardada (servicio reintentara)")
@@ -355,6 +357,12 @@ func cmdEnroll(args []string) {
 	// Enviar evento installed (best-effort)
 	hc, err := client.New(*server, resp.DeviceID, resp.DeviceSecret)
 	if err == nil {
+		eventData := map[string]any{
+			"install_mode": *installMode,
+		}
+		if *termsVersion != "" {
+			eventData["terms_version"] = *termsVersion
+		}
 		env := &report.Envelope{
 			SchemaVersion: 1,
 			AgentVersion:  agentVersion,
@@ -363,6 +371,7 @@ func cmdEnroll(args []string) {
 				Type:       "event",
 				Event:      "installed",
 				OccurredAt: time.Now().UTC().Format(time.RFC3339),
+				Data:       eventData,
 			}},
 		}
 		if outcome, _, _ := hc.SendReports(env); outcome.Result != client.SendOK {

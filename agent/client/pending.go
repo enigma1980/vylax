@@ -10,13 +10,20 @@ import (
 // PendingEnroll guarda el token y servidor para un alta pendiente.
 // Se cifra con DPAPI (ambito maquina) igual que credential.bin.
 type PendingEnroll struct {
-	Token  string `json:"token"`
-	Server string `json:"server"`
+	Token        string `json:"token"`
+	Server       string `json:"server"`
+	InstallMode  string `json:"install_mode,omitempty"`
+	TermsVersion string `json:"terms_version,omitempty"`
 }
 
 // SavePendingEnroll cifra y guarda el alta pendiente en PendingEnrollFile.
-func SavePendingEnroll(token, server string) error {
-	plain, err := json.Marshal(PendingEnroll{Token: token, Server: server})
+func SavePendingEnroll(token, server, installMode, termsVersion string) error {
+	plain, err := json.Marshal(PendingEnroll{
+		Token:        token,
+		Server:       server,
+		InstallMode:  installMode,
+		TermsVersion: termsVersion,
+	})
 	if err != nil {
 		return err
 	}

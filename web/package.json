@@ -29,7 +29,9 @@
     "test:device-detail": "dotenv -e .env.local -- tsx --test test/device-detail.test.ts",
     "test:device-actions": "dotenv -e .env.local -- tsx --test test/device-actions.test.ts",
     "test:pendientes": "dotenv -e .env.local -- tsx --test test/pendientes.test.ts",
-    "test:enroll-check": "dotenv -e .env.local -- tsx --test test/enroll-check.test.ts"
+    "test:enroll-check": "dotenv -e .env.local -- tsx --test test/enroll-check.test.ts",
+    "test:installed": "tsx --test test/installed-event.test.ts",
+    "test:installed:db": "dotenv -e .env.local -- tsx --test test/installed-event.test.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

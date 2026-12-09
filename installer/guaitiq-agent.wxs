@@ -59,6 +59,10 @@
     <!-- Hidden impide que el TOKEN aparezca en los logs de msiexec /l*v.   -->
     <Property Id="CA_Enroll" Hidden="yes" />
 
+    <!-- Modo de instalacion: "silent" por defecto; se sobreescribe a "ui"   -->
+    <!-- en la secuencia de ejecucion cuando UILevel >= 5.                   -->
+    <Property Id="INSTALL_MODE" Value="silent" />
+
     <!-- ── Icono (opcional) ───────────────────────────────────────────────── -->
     <!-- Solo se usa si se pasa -d AgentIco=... al build.                     -->
 
@@ -149,13 +153,20 @@
                   Impersonate="no"
                   HideTarget="yes" />
 
+    <!-- Establece INSTALL_MODE="ui" cuando el instalador corre con UI completa. -->
+    <CustomAction Id="CA_SetInstallMode_UI"
+                  Property="INSTALL_MODE"
+                  Value="ui"
+                  Execute="immediate" />
+
     <!-- ── Enroll: preparar command data en la secuencia inmediata ─────────── -->
     <!-- Establece CA_Enroll (Hidden) con la línea de comando completa.       -->
     <!-- TOKEN se expande aquí, en la fase inmediata, donde las propiedades   -->
     <!-- de sesión son accesibles. La CA diferida lo lee via CustomActionData. -->
+    <!-- INSTALL_MODE y TERMS_VERSION se propagan como propiedades públicas.  -->
     <CustomAction Id="SetCA_Enroll"
                   Property="CA_Enroll"
-                  Value="&quot;[#AgentExeFile]&quot; enroll --server [SERVER] --token [TOKEN] --force"
+                  Value="&quot;[#AgentExeFile]&quot; enroll --server [SERVER] --token [TOKEN] --force --install-mode [INSTALL_MODE] --terms-version [TERMS_VERSION]"
                   Execute="immediate" />
 
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
@@ -218,6 +229,11 @@
       <Custom Action="CA_CheckToken"
               Before="SetCA_Enroll"
               Condition="NOT Installed AND TOKEN AND UILevel &lt; 5" />
+
+      <!-- Marcar modo UI antes de construir el comando de alta. -->
+      <Custom Action="CA_SetInstallMode_UI"
+              Before="SetCA_Enroll"
+              Condition="NOT Installed AND UILevel &gt;= 5" />
 
       <!-- ── Preparar datos para CA_Enroll (fase inmediata) ───────────────── -->
       <!-- Debe ejecutarse antes de que InstallFinalize genere el script       -->

@@ -23,6 +23,7 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 const EVENT_LABEL: Record<string, string> = {
+  installed:         'Instalación',
   device_enrolled:   'Alta del equipo',
   device_reenrolled: 'Re-alta del equipo',
   system_boot:       'Arranque del sistema',
@@ -38,6 +39,7 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 const EVENT_DOT: Record<string, string> = {
+  installed:         BLUE,
   device_enrolled:   BLUE,
   device_reenrolled: BLUE,
   system_boot:       GREEN,
@@ -108,6 +110,14 @@ function fmtEventWhen(isoStr: string): string {
   if (dDiff === 0) return `Hoy ${hhmm}`;
   if (dDiff === 1) return `Ayer ${hhmm}`;
   return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function installedEventDetail(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  const d = data as Record<string, unknown>;
+  const mode = d.install_mode === 'ui' ? 'con pantallas' : 'modo silencioso';
+  const terms = d.terms_version ? ` · condiciones v${d.terms_version} aceptadas` : '';
+  return `${mode}${terms}`;
 }
 
 function statusBadge(status: string, lastSeenAt: string | null): {
@@ -736,6 +746,11 @@ export default async function EquipoPage({
                       </span>
                       <span style={{ fontSize: '14px', flex: 1 }}>
                         {EVENT_LABEL[e.eventType] ?? e.eventType}
+                        {e.eventType === 'installed' && e.data && (
+                          <span style={{ fontSize: '12px', color: '#94A3B8', marginLeft: '6px' }}>
+                            {installedEventDetail(e.data)}
+                          </span>
+                        )}
                       </span>
                     </li>
                   );
