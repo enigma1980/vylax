@@ -451,7 +451,7 @@ export interface DeviceDetail {
   volumes:          Array<{ mount: string; label?: string; free_bytes: number; total_bytes: number }> | null;
   antivirus:        Array<{ product: string; enabled: boolean; up_to_date: boolean }> | null;
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
-  physicalDisks:    Array<{ model?: string; type?: string; serial?: string; health: string; predict_failure: boolean; temperature_c?: number; wear_pct?: number }> | null;
+  physicalDisks:    Array<{ model?: string; type?: string; serial?: string; health: string; predict_failure: boolean; temperature_c?: { value?: number; status: string }; wear_pct?: { value?: number; status: string } }> | null;
   loggedOnUser:     string | null;
   agentMemBytes:    number | null;
   agentCpuPct:      number | null;

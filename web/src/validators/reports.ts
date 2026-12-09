@@ -1,8 +1,15 @@
 import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
-// Tipos individuales de informe  (contrato v1.1)
+// Tipos individuales de informe  (contrato v1.2)
 // ---------------------------------------------------------------------------
+
+// MeasuredValue: valor entero con estado explícito.
+// Status: "ok" | "not_supported" | "inaccessible" | "absent" | "invalid"
+export const measuredValueSchema = z.object({
+  value:  z.number().optional(),
+  status: z.string(),
+});
 
 export const metricsReportSchema = z.object({
   type:         z.literal('metrics'),
@@ -71,8 +78,8 @@ export const dailyReportSchema = z.object({
     serial:          z.string().optional(),
     health:          z.string().optional(),
     predict_failure: z.boolean().optional(),
-    temperature_c:   z.number().optional(),
-    wear_pct:        z.number().optional(),
+    temperature_c:   measuredValueSchema.optional(),
+    wear_pct:        measuredValueSchema.optional(),
   })).optional(),
   windows_update: z.object({
     last_installed_at: z.string().optional(),

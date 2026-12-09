@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+﻿import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getSession }                              from '@/lib/dal';
@@ -636,10 +636,14 @@ export default async function EquipoPage({
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, color: '#94A3B8' }}>{d.type ?? '—'}</td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, color: hCol }}>{d.health}</td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, textAlign: 'right' }}>
-                            {d.temperature_c != null ? `${d.temperature_c} °C` : <span style={{ color: '#94A3B8' }}>No disponible</span>}
+                            {d.temperature_c?.status === 'ok' && d.temperature_c.value != null
+                              ? `${d.temperature_c.value} °C`
+                              : <span style={{ color: '#94A3B8' }}>No disponible</span>}
                           </td>
                           <td style={{ padding: '10px 8px', borderBottom: rowBorder, textAlign: 'right' }}>
-                            {d.wear_pct != null ? fmtPct(d.wear_pct) : <span style={{ color: '#94A3B8' }}>No disponible</span>}
+                            {d.wear_pct?.status === 'ok' && d.wear_pct.value != null
+                              ? fmtPct(d.wear_pct.value)
+                              : <span style={{ color: '#94A3B8' }}>No disponible</span>}
                           </td>
                         </tr>
                       );

@@ -95,6 +95,8 @@ func collectDiskHealth() []report.DiskHealth {
 			Serial:         serial,
 			Health:         health,
 			PredictFailure: predictFail,
+			TemperatureC:   report.MeasuredValueStatus("absent"),
+			WearPct:        report.MeasuredValueStatus("absent"),
 		}
 
 		// Contadores SMART via ASSOCIATORS OF (más fiable que unir por DeviceId).
@@ -106,18 +108,23 @@ func collectDiskHealth() []report.DiskHealth {
 			var counters []msftReliabilityCounter
 			if err := wmi.QueryNamespace(q, &counters, `ROOT\Microsoft\Windows\Storage`); err != nil {
 				log.Printf("aviso daily: StorageReliabilityCounter (disco %s): %v", serial, err)
+				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+				dh.WearPct = report.MeasuredValueStatus("inaccessible")
 			} else if len(counters) > 0 {
 				rc := counters[0]
-				// Temperature==0 significa que el disco no expone el contador SMART
-				// (p.ej. USB). En ese caso dejamos ambos campos vacíos.
 				if rc.Temperature > 0 {
-					t := int(rc.Temperature)
-					dh.TemperatureC = &t
-					w := int(rc.Wear)
-					dh.WearPct = &w
+					// Temperatura conocida: Wear puede ser 0 de forma legítima (NVMe nuevo).
+					dh.TemperatureC = report.MeasuredValueOK(int(rc.Temperature))
+					dh.WearPct = report.MeasuredValueOK(int(rc.Wear))
+				} else {
+					// Temperature==0: el hardware no expone contadores SMART (p.ej. USB).
+					dh.TemperatureC = report.MeasuredValueStatus("not_supported")
+					dh.WearPct = report.MeasuredValueStatus("not_supported")
 				}
 			}
+			// len(counters)==0 sin error: queda "absent" (WMI no devolvió filas).
 		}
+		// ObjectId=="": queda "absent" (sin clave no se puede consultar).
 
 		out = append(out, dh)
 	}

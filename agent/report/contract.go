@@ -115,12 +115,26 @@ type Daily struct {
 
 func (Daily) reportType() {}
 
+// MeasuredValue es un entero medido con estado explícito.
+// Status debe estar siempre relleno; Value solo tiene sentido cuando Status == "ok".
+// Valores de Status: "ok" | "not_supported" | "inaccessible" | "absent" | "invalid".
+type MeasuredValue struct {
+	Value  *int   `json:"value,omitempty"` // nil cuando Status != "ok"
+	Status string `json:"status"`
+}
+
+// MeasuredValueOK devuelve un MeasuredValue con valor conocido (incluso si v == 0).
+func MeasuredValueOK(v int) MeasuredValue { return MeasuredValue{Value: &v, Status: "ok"} }
+
+// MeasuredValueStatus devuelve un MeasuredValue sin valor numérico.
+func MeasuredValueStatus(s string) MeasuredValue { return MeasuredValue{Status: s} }
+
 type DiskHealth struct {
-	Serial        string  `json:"serial"`
-	Health        string  `json:"health"`
-	PredictFailure bool   `json:"predict_failure"`
-	TemperatureC  *int    `json:"temperature_c,omitempty"`
-	WearPct       *int    `json:"wear_pct,omitempty"`
+	Serial         string        `json:"serial"`
+	Health         string        `json:"health"`
+	PredictFailure bool          `json:"predict_failure"`
+	TemperatureC   MeasuredValue `json:"temperature_c"`
+	WearPct        MeasuredValue `json:"wear_pct"`
 }
 
 type WindowsUpdate struct {
