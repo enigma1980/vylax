@@ -1,13 +1,18 @@
 /**
- * Tests de la función revealToken (y por extensión la ruta POST /api/tokens/[tokenId]/reveal).
- * Requisitos: token copiado coincide, audit_log registra la copia, token legacy devuelve null,
- * token de otra org lanza error.
+ * Tests de revealToken y POST /api/tokens/[tokenId]/reveal.
+ * Requisitos:
+ *   - token copiado coincide
+ *   - audit_log registra la copia sin el valor del token
+ *   - token legacy devuelve null
+ *   - token de otra org lanza error
+ *   - técnico recibe 403 desde la ruta HTTP
  *
  * Ejecutar con: npm run test:token-reveal
+ * Requiere servidor en BASE_URL (por defecto http://localhost:3000) para el test HTTP.
  */
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { eq, and, desc, inArray } from 'drizzle-orm';
@@ -16,6 +21,8 @@ import { hash as argon2Hash } from '@node-rs/argon2';
 import { sha256hex, encryptValue } from '../src/lib/crypto.js';
 import { revealToken } from '../src/lib/sites-tokens.js';
 import { closeDb } from '../src/db/index.js';
+
+const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000';
 
 const skip = !process.env.DATABASE_URL
   ? 'requiere DATABASE_URL (ejecuta con npm run test:token-reveal)'
@@ -26,19 +33,35 @@ const db  = sql ? drizzle(sql, { schema }) : null as never;
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-let orgId       = '';
-let orgOtherId  = '';
-let adminId     = '';
+let orgId        = '';
+let orgOtherId   = '';
+let adminId      = '';
+let techId       = '';
 let otherAdminId = '';
-let clientId    = '';
-let tokenId     = '';
+let clientId     = '';
+let tokenId      = '';
 let legacyTokenId = '';
+let techCookie   = '';
 
 const FULL_TOKEN   = `gq_enr_REVTEST_${randomUUID().replace(/-/g, '').slice(0,16)}`;
 const TOKEN_HASH   = sha256hex(FULL_TOKEN);
 const TOKEN_PREFIX = FULL_TOKEN.slice(7, 15);
 
 const cleanup = { users: [] as string[], orgs: [] as string[], clients: [] as string[] };
+
+function hashToken(t: string) { return createHash('sha256').update(t).digest('hex'); }
+
+async function createSession(userId: string, oId: string): Promise<string> {
+  const token     = `test_session_${randomUUID()}`;
+  const tokenHash = hashToken(token);
+  const now       = new Date();
+  await db.insert(schema.sessions).values({
+    tokenHash, userId, orgId: oId,
+    mfaVerifiedAt: now, lastActiveAt: now,
+    expiresAt: new Date(now.getTime() + 3_600_000),
+  });
+  return `session_token=${token}`;
+}
 
 before(async () => {
   if (skip) return;
@@ -64,6 +87,15 @@ before(async () => {
   adminId = admin.id;
   cleanup.users.push(admin.id);
   await db.insert(schema.userOrganizations).values({ userId: adminId, orgId, role: 'admin' });
+
+  // Técnico en la misma org
+  const [tech] = await db.insert(schema.users).values({
+    email: `reveal_tech_${Date.now()}@test.vylax`, passwordHash,
+  }).returning({ id: schema.users.id });
+  techId = tech.id;
+  cleanup.users.push(tech.id);
+  await db.insert(schema.userOrganizations).values({ userId: techId, orgId, role: 'technician' });
+  techCookie = await createSession(techId, orgId);
 
   // Admin de otra org
   const [oAdmin] = await db.insert(schema.users).values({
@@ -110,7 +142,7 @@ after(async () => {
   await db.delete(schema.enrollmentTokens).where(eq(schema.enrollmentTokens.organizationId, orgId));
   if (cleanup.clients.length)
     await db.delete(schema.clients).where(inArray(schema.clients.id, cleanup.clients));
-  for (const uid of cleanup.users) {
+  for (const uid of [...cleanup.users]) {
     await db.delete(schema.sessions).where(eq(schema.sessions.userId, uid));
     await db.delete(schema.auditLog).where(eq(schema.auditLog.userId, uid));
     await db.delete(schema.userOrganizations).where(eq(schema.userOrganizations.userId, uid));
@@ -162,5 +194,15 @@ describe('revealToken', () => {
         return true;
       },
     );
+  });
+
+  test('técnico recibe 403 desde la ruta HTTP', { skip }, async () => {
+    const res = await fetch(`${BASE_URL}/api/tokens/${tokenId}/reveal`, {
+      method: 'POST',
+      headers: { Cookie: techCookie },
+    });
+    assert.equal(res.status, 403, `Se esperaba 403, recibido: ${res.status}`);
+    const body = await res.json() as { error?: string };
+    assert.ok(body.error, 'La respuesta debe incluir un mensaje de error');
   });
 });
