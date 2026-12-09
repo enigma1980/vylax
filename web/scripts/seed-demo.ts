@@ -43,6 +43,13 @@ function networkState(ip: string, speedMbps: number) {
   return { adapters: [{ name: 'Ethernet0', ipv4: [ip], mac: 'AA:BB:CC:DD:EE:FF', link_speed_mbps: speedMbps }] };
 }
 
+function servicesState(autoNotRunning: { name: string; display_name: string }[] = []) {
+  return {
+    critical:         [],
+    auto_not_running: autoNotRunning.map(s => ({ ...s, start: 'auto', exit_code: 1 })),
+  };
+}
+
 async function main() {
   // ── Encontrar org Global-Link ───────────────────────────────────────────────
   const org = await db.query.organizations.findFirst({
@@ -119,7 +126,7 @@ async function main() {
   ]).returning();
 
   const serraDcsData = [
-    // SRV-CLINICA: disco crítico, AV problema, actualizaciones 51d
+    // SRV-CLINICA: disco crítico, AV problema, actualizaciones 51d, 2 servicios parados
     {
       cpuAvgPct: 72, memoryUsedAvgPct: 68, ramTotalBytes: gb(32),
       volumes:   JSON.stringify([vol('C:', 'Sistema', 200, 98), vol('D:', 'Datos', 2000, 60)]),
@@ -127,6 +134,10 @@ async function main() {
       osInfo:    JSON.stringify(osInfoState('Windows Server 2019', '17763.4252', 'HP')),
       network:   JSON.stringify(networkState('192.168.1.10', 1000)),
       windowsUpdate: JSON.stringify(wuState(51, 5)),
+      services:  JSON.stringify(servicesState([
+        { name: 'wuauserv',      display_name: 'Windows Update' },
+        { name: 'SQLSERVERAGENT', display_name: 'SQL Server Agent' },
+      ])),
       agentVersion: '1.0.0', agentMemBytes: mb(28),
     },
     // PC-RECEPCION: ok
@@ -189,6 +200,7 @@ async function main() {
       cpuAvgPct: s.cpuAvgPct, memoryUsedAvgPct: s.memoryUsedAvgPct, ramTotalBytes: s.ramTotalBytes,
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
       windowsUpdate: s.windowsUpdate, agentVersion: s.agentVersion, agentMemBytes: s.agentMemBytes,
+      services: (s as { services?: string }).services ?? null,
       loggedOnUser: (s as { loggedOnUser?: string }).loggedOnUser ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });

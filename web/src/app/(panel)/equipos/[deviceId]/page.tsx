@@ -421,7 +421,12 @@ export default async function EquipoPage({
   const worstRing = secRing.result.color === 'crit' || perfRing.result.color === 'crit' ? 'crit'
     : secRing.result.color === 'warn' || perfRing.result.color === 'warn' ? 'warn' : 'ok';
 
-  const stoppedServices = (device.services ?? []).filter(s => s.status !== 'Running');
+  const autoStopped = device.services?.auto_not_running ?? [];
+  const critStopped = (device.services?.critical ?? []).filter(s => s.state !== 'Running');
+  const stoppedServices: Array<{ name: string; display_name?: string }> = [
+    ...autoStopped,
+    ...critStopped,
+  ];
 
   // Info line
   const infoParts: string[] = [];
@@ -746,7 +751,7 @@ export default async function EquipoPage({
                       </span>
                       <span style={{ fontSize: '14px', flex: 1 }}>
                         {EVENT_LABEL[e.eventType] ?? e.eventType}
-                        {e.eventType === 'installed' && e.data && (
+                        {e.eventType === 'installed' && e.data != null && (
                           <span style={{ fontSize: '12px', color: '#94A3B8', marginLeft: '6px' }}>
                             {installedEventDetail(e.data)}
                           </span>

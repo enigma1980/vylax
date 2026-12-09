@@ -218,8 +218,18 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
                 </td>
               </tr>
             ) : pendingDevices.map(d => (
-              <tr key={d.id} style={{ borderBottom: '1px solid #232529' }}>
-                <td style={{ padding: '12px', fontWeight: 500 }}>{d.hostname}</td>
+              <tr key={d.id} style={{ borderBottom: '1px solid #232529', cursor: 'pointer' }}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  router.push(`/equipos/${d.id}`);
+                }}>
+                <td style={{ padding: '12px', fontWeight: 500 }}>
+                  <a href={`/equipos/${d.id}`}
+                    onClick={e => e.preventDefault()}
+                    style={{ color: 'inherit', textDecoration: 'none' }}>
+                    {d.hostname}
+                  </a>
+                </td>
                 <td style={{ padding: '12px', color: 'var(--text-sec)' }}>{fmtDate(d.createdAt)}</td>
                 <td style={{ padding: '12px', color: 'var(--text-sec)', fontFamily: 'monospace', fontSize: '12px' }}>
                   {d.publicIp ?? '—'}

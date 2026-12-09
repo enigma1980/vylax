@@ -456,7 +456,10 @@ export interface DeviceDetail {
   agentMemBytes:    number | null;
   agentCpuPct:      number | null;
   network:          { adapters?: Array<{ name: string; ipv4?: string[]; mac?: string; link_speed_mbps?: number; gateway?: string; dns?: string[] }> } | null;
-  services:         Array<{ name: string; display_name?: string; status: string }> | null;
+  services:         {
+    critical?:        Array<{ name: string; state: string }>;
+    auto_not_running?: Array<{ name: string; display_name: string; start: string; exit_code: number }>;
+  } | null;
   uptimeSecs:       number | null;
   lastBootAt:       string | null;
   rebootPending:    boolean | null;
