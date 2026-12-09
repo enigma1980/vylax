@@ -164,9 +164,12 @@
     <!-- TOKEN se expande aquí, en la fase inmediata, donde las propiedades   -->
     <!-- de sesión son accesibles. La CA diferida lo lee via CustomActionData. -->
     <!-- INSTALL_MODE y TERMS_VERSION se propagan como propiedades públicas.  -->
+    <!-- TERMS_VERSION se pasa entre comillas para que el flag reciba cadena  -->
+    <!-- vacia ("") cuando el instalador es silencioso, en lugar de un flag   -->
+    <!-- sin valor que romperia el parse del agente.                          -->
     <CustomAction Id="SetCA_Enroll"
                   Property="CA_Enroll"
-                  Value="&quot;[#AgentExeFile]&quot; enroll --server [SERVER] --token [TOKEN] --force --install-mode [INSTALL_MODE] --terms-version [TERMS_VERSION]"
+                  Value="&quot;[#AgentExeFile]&quot; enroll --server [SERVER] --token [TOKEN] --force --install-mode [INSTALL_MODE] --terms-version &quot;[TERMS_VERSION]&quot;"
                   Execute="immediate" />
 
     <!-- ── Alta del equipo (enroll) ──────────────────────────────────────── -->
@@ -214,12 +217,15 @@
     <!-- ══════════════════════════════════════════════════════════════════════
          SECUENCIAS
          ══════════════════════════════════════════════════════════════════════ -->
-    <InstallExecuteSequence>
-
-      <!-- Fijar TERMS_VERSION="1" cuando el usuario aceptó las T&C en la UI. -->
+    <!-- TERMS_VERSION se fija en la secuencia UI (donde LicenseAccepted está   -->
+    <!-- disponible). Al ser Secure="yes" pasa sola a la secuencia elevada.    -->
+    <InstallUISequence>
       <Custom Action="CA_SetTermsVersion"
-              Before="InstallInitialize"
+              Before="ExecuteAction"
               Condition="LicenseAccepted = &quot;1&quot;" />
+    </InstallUISequence>
+
+    <InstallExecuteSequence>
 
       <!-- Verificar token (solo instalacion silenciosa).
            En instalacion con UI completa el boton Instalar verifica antes de EndDialog. -->

@@ -251,13 +251,18 @@ func cmdEnroll(args []string) {
 	}
 	diagLogf("enroll: privilegios OK")
 
-	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	server       := fs.String("server",        "", "URL base del servidor (ej: https://guaitiq.example.com)")
 	token        := fs.String("token",         "", "token de alta (proporcionado en el panel)")
 	force        := fs.Bool("force",        false, "sobrescribir credencial existente")
 	installMode  := fs.String("install-mode", "silent", "modo de instalacion: ui|silent")
-	termsVersion := fs.String("terms-version",    "", "version de los terminos aceptados")
-	_ = fs.Parse(args)
+	termsVersion := fs.String("terms-version",    "", "version de los terminos aceptados (vacio = no aplica)")
+	if err := fs.Parse(args); err != nil {
+		diagLogf("enroll: ERROR al parsear argumentos: %v (args=%v)", err, maskArgsForLog(args))
+		fmt.Fprintln(os.Stderr, "error en los parametros de enroll:", err)
+		os.Exit(1)
+	}
+	diagLogf("enroll: install-mode=%s terms-version-vacio=%v", *installMode, *termsVersion == "")
 
 	if *server == "" || *token == "" {
 		diagLogf("enroll: ERROR falta --server o --token (server=%q token_vacio=%v)", *server, *token == "")
