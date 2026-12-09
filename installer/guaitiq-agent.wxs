@@ -210,15 +210,21 @@
               Before="InstallInitialize"
               Condition="LicenseAccepted = &quot;1&quot;" />
 
-      <!-- Verificar token antes de instalar (solo cuando TOKEN no es vacio). -->
-      <!-- Token invalido: exit 1, Return=check falla la instalacion.        -->
-      <!-- Servidor caido: flag instalador da exit 0, instalacion continua.  -->
+      <!-- Verificar token antes de instalar.
+           Silencioso (UILevel < 5): CA_CheckToken con flag installer (server caido = exit 0).
+           UI completa (UILevel >= 5): CA_UICheckTokenInstall con MessageBoxW y Return=check. -->
       <Custom Action="SetCA_CheckToken"
               Before="CA_CheckToken"
-              Condition="NOT Installed AND TOKEN" />
+              Condition="NOT Installed AND TOKEN AND UILevel &lt; 5" />
       <Custom Action="CA_CheckToken"
               Before="SetCA_Enroll"
-              Condition="NOT Installed AND TOKEN" />
+              Condition="NOT Installed AND TOKEN AND UILevel &lt; 5" />
+      <Custom Action="SetCA_UICheckTokenInstall"
+              Before="CA_UICheckTokenInstall"
+              Condition="NOT Installed AND TOKEN AND UILevel &gt;= 5" />
+      <Custom Action="CA_UICheckTokenInstall"
+              Before="InstallInitialize"
+              Condition="NOT Installed AND TOKEN AND UILevel &gt;= 5" />
 
       <!-- ── Preparar datos para CA_Enroll (fase inmediata) ───────────────── -->
       <!-- Debe ejecutarse antes de que InstallFinalize genere el script       -->
@@ -252,25 +258,21 @@
          La instalación silenciosa (msiexec /qn) no pasa por estos diálogos.
          ══════════════════════════════════════════════════════════════════════ -->
 
-    <!-- Propiedades para la comprobación de token en la UI.
-         CHECKED_TOKEN y CHECKED_SERVER eliminadas: la CA de C# no las usa y
-         su presencia exponía el token en claro en el log de msiexec. -->
-    <Property Id="CHECK_MSG"     Value="Introduce el token de alta y pulsa Comprobar." />
-    <Property Id="CHECK_OK"      Secure="yes" />
     <Property Id="TERMS_VERSION" Secure="yes" />
+    <!-- Líneas de comando de las CAs de tipo EXE (Hidden para que TOKEN no aparezca en el log). -->
+    <Property Id="CA_UICheckToken"        Hidden="yes" />
+    <Property Id="CA_UICheckTokenInstall" Hidden="yes" />
 
     <!-- Imágenes de marca para los diálogos estándar de WixUI -->
     <WixVariable Id="WixUIBannerBmp"  Value="assets\banner.bmp" />
     <WixVariable Id="WixUIDialogBmp"  Value="assets\background.bmp" />
     <!-- RTF de condiciones: WixUI lo incrusta en LicenseAgreementDlg automáticamente -->
     <WixVariable Id="WixUILicenseRtf" Value="terms\condiciones-v1.rtf" />
-    <!-- Binaries para GqTokenDlg (diálogo propio) -->
-    <Binary Id="GuaitiqBanner" SourceFile="assets\banner.bmp" />
-    <!-- CustomActions.CA.dll: CA inmediata en C# (WixToolset.Dtf, net48)
-         para comprobar el token desde GqTokenDlg. Generada con MakeSfxCA
-         por el PackageReference WixToolset.Dtf.CustomAction 5.0.2. -->
-    <Binary Id="CustomActionsCA"
-            SourceFile="CustomActions\bin\Release\net48\CustomActions.CA.dll" />
+    <!-- Imágenes y binarios para los diálogos -->
+    <Binary Id="GuaitiqBanner"   SourceFile="assets\banner.bmp" />
+    <!-- guaitiq-agent.exe en la tabla Binary: se extrae a un temporal y se lanza como CA
+         desde GqTokenDlg (Comprobar) y desde InstallExecuteSequence (antes de instalar). -->
+    <Binary Id="GuaitiqAgentBin" SourceFile="bin\guaitiq-agent.exe" />
 
     <!-- WixUI_InstallDir provee la secuencia UI y los diálogos de infraestructura.
          WiX v5 no permite redefinir diálogos de la wixlib (WIX0091 en controls y
@@ -289,14 +291,30 @@
          En instalación silenciosa LicenseAccepted no se propaga → queda vacío. -->
     <CustomAction Id="CA_SetTermsVersion" Property="TERMS_VERSION" Value="1" />
 
-    <!-- CA inmediata en C# (net48 Dtf) al pulsar "Comprobar" en GqTokenDlg.
-         Lee TOKEN y SERVER, llama a POST /v1/enroll/check, escribe CHECK_OK y CHECK_MSG.
-         TOKEN nunca aparece en el log. Return="ignore": errores → solo CHECK_MSG. -->
+    <!-- CAs de tipo EXE desde Binary: lanza guaitiq-agent.exe check-token con flag ui.
+         SetCA_* fija la propiedad oculta con la línea de comando; CA_* la ejecuta.
+         Desde GqTokenDlg (Comprobar): Return="ignore", el MessageBoxW del agente
+         muestra el resultado y la UI permanece abierta sea cual sea el resultado.
+         Desde InstallExecuteSequence (antes de InstallInitialize, UILevel completa):
+         Return="check" cancela la instalación si el agente sale con valor distinto de 0. -->
+    <CustomAction Id="SetCA_UICheckToken"
+                  Property="CA_UICheckToken"
+                  Value="check-token --ui --server [SERVER] --token [TOKEN]"
+                  Execute="immediate" />
     <CustomAction Id="CA_UICheckToken"
-                  BinaryRef="CustomActionsCA"
-                  DllEntry="UICheckToken"
+                  BinaryRef="GuaitiqAgentBin"
+                  ExeCommand="[CA_UICheckToken]"
                   Execute="immediate"
                   Return="ignore" />
+    <CustomAction Id="SetCA_UICheckTokenInstall"
+                  Property="CA_UICheckTokenInstall"
+                  Value="check-token --ui --server [SERVER] --token [TOKEN]"
+                  Execute="immediate" />
+    <CustomAction Id="CA_UICheckTokenInstall"
+                  BinaryRef="GuaitiqAgentBin"
+                  ExeCommand="[CA_UICheckTokenInstall]"
+                  Execute="immediate"
+                  Return="check" />
 
     <UI>
       <!-- LicenseAgreementDlg.Next: Order=3 gana al NewDialog→InstallDirDlg (Order=1).
@@ -312,18 +330,68 @@
                Condition="NOT Installed" Order="3" />
 
       <!-- ── PANTALLA 3: TOKEN DE ALTA ──
-           Diálogo gemelo A↔B: Comprobar alterna entre GqTokenDlg y GqTokenDlgB
-           para forzar repintado de [CHECK_MSG] sin NewDialog al mismo diálogo.
-           Controles definidos una sola vez en gq-token-dlg.wxi. -->
-      <?define TokenDlgId = "GqTokenDlg" ?>
-      <?define TokenDlgNext = "GqTokenDlgB" ?>
-      <?include gq-token-dlg.wxi ?>
+           Diálogo único. El botón Comprobar lanza guaitiq-agent.exe check-token con
+           flag -ui, que muestra un MessageBoxW con el resultado. Instalar siempre activo. -->
+      <Dialog Id="GqTokenDlg" Width="370" Height="270" Title="[ProductName]">
+        <Control Id="BannerBitmap" Type="Bitmap"
+                 X="0" Y="0" Width="370" Height="44"
+                 TabSkip="yes" Text="GuaitiqBanner" />
+        <Control Id="BannerLine" Type="Line"
+                 X="0" Y="44" Width="370" Height="0" TabSkip="yes" />
 
-      <?undef TokenDlgId ?>
-      <?undef TokenDlgNext ?>
-      <?define TokenDlgId = "GqTokenDlgB" ?>
-      <?define TokenDlgNext = "GqTokenDlg" ?>
-      <?include gq-token-dlg.wxi ?>
+        <Control Id="Title" Type="Text"
+                 X="10" Y="10" Width="350" Height="20"
+                 Transparent="yes" NoPrefix="yes">
+          <Text Value="{\WixUI_Font_Title}Token de alta" />
+        </Control>
+        <Control Id="Description" Type="Text"
+                 X="25" Y="30" Width="335" Height="20"
+                 Transparent="yes" NoPrefix="yes">
+          <Text Value="Introduce el token de alta y pulsa Comprobar para verificar." />
+        </Control>
+
+        <Control Id="ServerLabel" Type="Text"
+                 X="25" Y="90" Width="80" Height="15" NoPrefix="yes">
+          <Text Value="Servidor:" />
+        </Control>
+        <Control Id="ServerEdit" Type="Edit"
+                 X="110" Y="88" Width="230" Height="18"
+                 Property="SERVER" Text="{200}" />
+
+        <Control Id="TokenLabel" Type="Text"
+                 X="25" Y="120" Width="80" Height="15" NoPrefix="yes">
+          <Text Value="Token de alta:" />
+        </Control>
+        <Control Id="TokenEdit" Type="Edit"
+                 X="110" Y="118" Width="230" Height="18"
+                 Property="TOKEN" Text="{200}" />
+
+        <Control Id="Comprobar" Type="PushButton"
+                 X="110" Y="150" Width="80" Height="20"
+                 Text="Comprobar">
+          <Publish Event="DoAction" Value="SetCA_UICheckToken" Order="1" Condition="1" />
+          <Publish Event="DoAction" Value="CA_UICheckToken"    Order="2" Condition="1" />
+        </Control>
+
+        <Control Id="BottomLine" Type="Line"
+                 X="0" Y="234" Width="370" Height="0" TabSkip="yes" />
+
+        <Control Id="Back" Type="PushButton"
+                 X="180" Y="243" Width="56" Height="17"
+                 Text="[ButtonText_Back]">
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg" Condition="1" />
+        </Control>
+        <Control Id="Next" Type="PushButton"
+                 X="240" Y="243" Width="56" Height="17"
+                 Default="yes" Text="Instalar">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Condition="1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton"
+                 X="304" Y="243" Width="56" Height="17"
+                 Cancel="yes" Text="[ButtonText_Cancel]">
+          <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
+        </Control>
+      </Dialog>
     </UI>
 
   </Package>

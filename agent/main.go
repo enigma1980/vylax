@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	winsvc "golang.org/x/sys/windows/svc"
@@ -28,6 +29,7 @@ import (
 const agentVersion = "0.1.0"
 
 var procSetPriorityClass = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetPriorityClass")
+var procMessageBoxW     = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
 
 func main() {
 	// diagStartup escribe siempre, incluso antes de que fallen otras cosas.
@@ -418,11 +420,17 @@ func cmdCheckToken(args []string) {
 	token     := fs.String("token",     "", "token de alta a comprobar")
 	server    := fs.String("server",    "", "URL base del servidor")
 	installer := fs.Bool("installer",  false, "modo instalador: salida 0 cuando el servidor no responde")
+	ui        := fs.Bool("ui",         false, "modo UI: muestra MessageBoxW con el resultado")
 	_ = fs.Parse(args)
 
 	if *token == "" || *server == "" {
-		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url> [--installer]")
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url> [--installer] [--ui]")
 		os.Exit(2)
+	}
+
+	if *ui {
+		cmdCheckTokenUI(*server, *token)
+		return
 	}
 
 	result, retryAfter, err := client.CheckToken(*server, *token)
@@ -578,6 +586,74 @@ func cmdDump(args []string) {
 		fmt.Fprintln(os.Stderr, "error al serializar JSON:", err)
 		os.Exit(1)
 	}
+}
+
+// ---- interfaz gráfica (check-token --ui) ----
+
+// showMsgBox muestra un cuadro de diálogo de Windows (user32.MessageBoxW).
+// Devuelve el identificador del botón pulsado (IDOK=1, IDYES=6, IDNO=7).
+func showMsgBox(text, title string, style uint32) int32 {
+	textUTF16, _    := syscall.UTF16PtrFromString(text)
+	captionUTF16, _ := syscall.UTF16PtrFromString(title)
+	ret, _, _ := procMessageBoxW.Call(
+		0,
+		uintptr(unsafe.Pointer(textUTF16)),
+		uintptr(unsafe.Pointer(captionUTF16)),
+		uintptr(style))
+	return int32(ret)
+}
+
+// cmdCheckTokenUI verifica el token y muestra el resultado en un MessageBoxW.
+// Salida: 0 (válido y usuario confirmó Sí), 1 (inválido o No), 2 (sin conexión).
+// Nunca muestra el token ni el detalle técnico del error.
+func cmdCheckTokenUI(server, token string) {
+	const title = "Instalación de Guaitiq Agent"
+	const (
+		mbOK    uint32 = 0x00
+		mbYesNo uint32 = 0x04
+		mbWarn  uint32 = 0x30
+		mbQ     uint32 = 0x20
+		idYes   int32  = 6
+	)
+
+	result, _, err := client.CheckToken(server, token)
+	if err != nil {
+		if err == client.ErrCheckUnauthorized {
+			showMsgBox("El token no es válido o ha sido revocado.", title, mbOK|mbWarn)
+			os.Exit(1)
+		}
+		showMsgBox("No se puede conectar con el servidor.\nComprueba la dirección y la conexión.", title, mbOK|mbWarn)
+		os.Exit(2)
+	}
+
+	var linea1 string
+	switch result.Scope {
+	case "site":
+		cliente := "Pendiente de asignar"
+		if result.ClientName != nil {
+			cliente = *result.ClientName
+		}
+		sede := "Pendiente de asignar"
+		if result.SiteName != nil {
+			sede = *result.SiteName
+		}
+		linea1 = fmt.Sprintf("Token válido: cliente %s · sede %s", cliente, sede)
+	case "client":
+		cliente := "Pendiente de asignar"
+		if result.ClientName != nil {
+			cliente = *result.ClientName
+		}
+		linea1 = fmt.Sprintf("Token válido: cliente %s · sede Pendiente de asignar", cliente)
+	default:
+		linea1 = "Token válido (el equipo quedará en Pendientes de asignar)"
+	}
+
+	msg := linea1 + "\n\n¿Instalar Guaitiq Agent en este equipo?"
+	ret := showMsgBox(msg, title, mbYesNo|mbQ)
+	if ret == idYes {
+		os.Exit(0)
+	}
+	os.Exit(1)
 }
 
 // ---- helpers ----

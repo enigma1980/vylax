@@ -76,32 +76,7 @@ Save-BmpImage $background (Join-Path $assetsDir "background.bmp")
 $background.Dispose()
 Write-Host "Imágenes generadas."
 
-# ── 1. Compilar las Custom Actions en C# (net48 + WixToolset.Dtf) ───────────
-Write-Host "Compilando Custom Actions (C#)..."
-$caDir = Join-Path $PSScriptRoot "CustomActions"
-$caDll = Join-Path $caDir "bin\Release\net48\CustomActions.CA.dll"
-
-# Borrar la DLL anterior para garantizar que MakeSfxCA la regenera.
-if (Test-Path $caDll) { Remove-Item $caDll -Force }
-
-Push-Location $caDir
-try {
-    dotnet build -c Release --nologo -v quiet
-    if ($LASTEXITCODE -ne 0) { throw "Error compilando Custom Actions." }
-} finally { Pop-Location }
-
-if (-not (Test-Path $caDll)) { throw "CustomActions.CA.dll no generado en $caDll -- revisa el build de C#." }
-
-# Verificar que el shim nativo es x64 (MakeSfxCA SfxPlatform=x64).
-$caBytes   = [System.IO.File]::ReadAllBytes($caDll)
-$peOffset  = [BitConverter]::ToInt32($caBytes, 0x3C)
-$machine   = [BitConverter]::ToUInt16($caBytes, $peOffset + 4)
-if ($machine -ne 0x8664) {
-    throw ("CustomActions.CA.dll tiene arquitectura incorrecta (Machine=0x{0:X4}); se esperaba x64 (0x8664)." -f $machine)
-}
-Write-Host "Custom Actions compiladas (x64): $caDll"
-
-# ── 3. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
+# ── 1. Compilar el agente (Windows AMD64, sin consola) ───────────────────────
 Write-Host "Compilando agente..."
 Set-Location $agentDir
 $env:GOOS = "windows"
@@ -111,7 +86,7 @@ go build -ldflags "-H windowsgui -s -w" -o $agentExe .
 if ($LASTEXITCODE -ne 0) { throw "Error compilando el agente." }
 Write-Host "Agente compilado: $agentExe"
 
-# ── 4. Generar el MSI ────────────────────────────────────────────────────────
+# ── 2. Generar el MSI ────────────────────────────────────────────────────────
 Write-Host "Generando MSI..."
 Set-Location $PSScriptRoot
 $wxsFile = Join-Path $PSScriptRoot "guaitiq-agent.wxs"
@@ -139,7 +114,7 @@ if ($LASTEXITCODE -ne 0) { throw "Error generando el MSI." }
 Get-ChildItem $binDir -Filter "*.cab" | Remove-Item -Force
 Write-Host "MSI generado: $msiOut"
 
-# ── 5. Copiar al panel ───────────────────────────────────────────────────────
+# ── 3. Copiar al panel ───────────────────────────────────────────────────────
 $agentPublic = Split-Path $msiDest -Parent
 if (-not (Test-Path $agentPublic)) { New-Item -ItemType Directory -Path $agentPublic | Out-Null }
 Copy-Item $msiOut $msiDest -Force
