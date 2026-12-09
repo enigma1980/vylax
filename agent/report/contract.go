@@ -136,8 +136,9 @@ func MeasuredValueOKPtr(v int) *MeasuredValue { mv := MeasuredValueOK(v); return
 func MeasuredValueStatusPtr(s string) *MeasuredValue { mv := MeasuredValueStatus(s); return &mv }
 
 type DiskHealth struct {
-	Serial         string        `json:"serial"`
-	Health         string        `json:"health"`
+	Serial         string `json:"serial"`          // número de serie real del dispositivo
+	SerialWindows  string `json:"serial_windows,omitempty"` // identificador Windows secundario (MSFT_PhysicalDisk)
+	Health         string `json:"health"`
 	PredictFailure bool          `json:"predict_failure"`
 	TemperatureC   MeasuredValue `json:"temperature_c"`
 	WearPct        MeasuredValue `json:"wear_pct"`

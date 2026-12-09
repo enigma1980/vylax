@@ -452,7 +452,7 @@ export interface DeviceDetail {
   antivirus:        Array<{ product: string; enabled: boolean; up_to_date: boolean }> | null;
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
   physicalDisks:    Array<{
-    model?: string; type?: string; serial?: string;
+    model?: string; type?: string; serial?: string; serial_windows?: string;
     health: string; predict_failure: boolean;
     temperature_c?: { value?: number; status: string };
     wear_pct?: { value?: number; status: string };

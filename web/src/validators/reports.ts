@@ -76,6 +76,7 @@ export const dailyReportSchema = z.object({
   collected_at: z.string(),
   physical_disks: z.array(z.object({
     serial:               z.string().optional(),
+    serial_windows:       z.string().optional(),
     health:               z.string().optional(),
     predict_failure:      z.boolean().optional(),
     temperature_c:        measuredValueSchema.optional(),

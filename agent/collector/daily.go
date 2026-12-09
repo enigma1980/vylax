@@ -110,8 +110,18 @@ func collectDiskHealth() []report.DiskHealth {
 			}
 		}
 
+		// Para NVMe: intentar obtener el serial real del hardware (puede diferir del MSFT).
+		serialWindows := ""
+		if d.BusType == busTypeNVMe && d.DeviceId != "" {
+			if realSerial := readRealSerial(d.DeviceId); realSerial != "" && realSerial != serial {
+				serialWindows = serial
+				serial = realSerial
+			}
+		}
+
 		dh := report.DiskHealth{
 			Serial:         serial,
+			SerialWindows:  serialWindows,
 			Health:         health,
 			PredictFailure: predictFail,
 			TemperatureC:   report.MeasuredValueStatus("absent"),
@@ -119,12 +129,12 @@ func collectDiskHealth() []report.DiskHealth {
 		}
 
 		if d.BusType == busTypeNVMe && d.DeviceId != "" {
-			// Disco NVMe: IOCTL primero, MSFT como fallback si no hay error de permisos.
+			// NVMe: estándar Windows → Intel RST miniport → MSFT fallback.
 			if !setNvmeHealth(&dh, d.DeviceId, serial) && d.ObjectId != "" {
-				setMSFTCounters(&dh, d.ObjectId, serial)
+				setMSFTCounters(&dh, d.ObjectId, serial, true)
 			}
 		} else if d.ObjectId != "" {
-			setMSFTCounters(&dh, d.ObjectId, serial)
+			setMSFTCounters(&dh, d.ObjectId, serial, false)
 		} else if failPredDenied {
 			// ObjectId vacío porque no hay privilegios SMART suficientes.
 			dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
@@ -139,35 +149,60 @@ func collectDiskHealth() []report.DiskHealth {
 	return out
 }
 
-// setNvmeHealth rellena dh con datos del NVMe Health Information Log (IOCTL).
-// Devuelve true si la operación tuvo éxito o si el error es definitivo (acceso denegado).
-// Devuelve false si el error no es de permisos, señalando que se debe intentar MSFT.
+// setNvmeHealth intenta leer el Health Log NVMe en este orden:
+//  1. IOCTL estándar Windows (falla en Intel RST/VMD con "Incorrect function")
+//  2. Intel RST miniport pass-through (IOCTL_SCSI_MINIPORT, firma "NvmeMini")
+//
+// Devuelve true si se obtuvo información (incluso si el motivo fue acceso denegado).
+// Devuelve false solo cuando ningún método IOCTL funciona y se debe usar MSFT como fallback.
 func setNvmeHealth(dh *report.DiskHealth, deviceNum, serial string) bool {
-	nl, err := readNvmeHealthLog(deviceNum)
-	if err != nil {
-		if isAccessDenied(err) {
-			dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
-			dh.WearPct = report.MeasuredValueStatus("inaccessible")
-			return true
-		}
-		log.Printf("aviso daily: NVMe IOCTL (disco %s): %v; intentando MSFT", serial, err)
-		return false
+	// Método 1: IOCTL estándar Windows.
+	nl, err := readNvmeHealthLogStd(deviceNum)
+	if err == nil {
+		fillNvmeData(dh, nl, "nvme_health_log")
+		return true
 	}
-	dh.TemperatureC        = report.MeasuredValueOK(nl.TemperatureC)
-	dh.WearPct             = report.MeasuredValueOK(nl.PercentageUsed)
-	dh.PowerOnHours        = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
-	dh.AvailableSpare      = report.MeasuredValueOKPtr(nl.AvailableSpare)
-	dh.CriticalWarning     = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
-	dh.UnsafeShutdowns     = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
-	dh.MediaErrors         = report.MeasuredValueOKPtr(int(nl.MediaErrors))
-	dh.DataUnitsReadGB     = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
-	dh.DataUnitsWrittenGB  = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
-	dh.SmartSource         = "nvme_health_log"
-	return true
+	if isAccessDenied(err) {
+		dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+		dh.WearPct = report.MeasuredValueStatus("inaccessible")
+		return true
+	}
+
+	// Método 2: Intel RST/VMD miniport.
+	log.Printf("aviso daily: NVMe IOCTL estándar (disco %s): %v; intentando Intel RST", serial, err)
+	nl, err = readNvmeHealthLogIntelRST(deviceNum)
+	if err == nil {
+		fillNvmeData(dh, nl, "nvme_intel_rst")
+		return true
+	}
+	if isAccessDenied(err) {
+		dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+		dh.WearPct = report.MeasuredValueStatus("inaccessible")
+		return true
+	}
+
+	log.Printf("aviso daily: NVMe Intel RST (disco %s): %v; usando MSFT", serial, err)
+	return false // señal para usar MSFT fallback
+}
+
+// fillNvmeData rellena dh con los valores del log NVMe y registra la fuente.
+func fillNvmeData(dh *report.DiskHealth, nl *nvmeHealthLog, source string) {
+	dh.TemperatureC       = report.MeasuredValueOK(nl.TemperatureC)
+	dh.WearPct            = report.MeasuredValueOK(nl.PercentageUsed)
+	dh.PowerOnHours       = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
+	dh.AvailableSpare     = report.MeasuredValueOKPtr(nl.AvailableSpare)
+	dh.CriticalWarning    = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
+	dh.UnsafeShutdowns    = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
+	dh.MediaErrors        = report.MeasuredValueOKPtr(int(nl.MediaErrors))
+	dh.DataUnitsReadGB    = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
+	dh.DataUnitsWrittenGB = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
+	dh.SmartSource        = source
 }
 
 // setMSFTCounters rellena dh con datos de MSFT_StorageReliabilityCounter (ASSOCIATORS OF).
-func setMSFTCounters(dh *report.DiskHealth, objectId, serial string) {
+// nvmeFallback indica que el disco es NVMe pero los IOCTLs directos han fallado:
+// en ese caso la temperatura de MSFT es conocida como no fiable (p.ej. Intel RST).
+func setMSFTCounters(dh *report.DiskHealth, objectId, serial string, nvmeFallback bool) {
 	q := fmt.Sprintf(
 		`ASSOCIATORS OF {MSFT_PhysicalDisk.ObjectId="%s"} WHERE ResultClass=MSFT_StorageReliabilityCounter`,
 		wqlEscape(objectId),
@@ -189,10 +224,18 @@ func setMSFTCounters(dh *report.DiskHealth, objectId, serial string) {
 		dh.WearPct = report.MeasuredValueStatus("not_supported")
 		return
 	}
-	dh.TemperatureC = report.MeasuredValueOK(int(rc.Temperature))
+
+	if nvmeFallback {
+		// Temperatura de MSFT no fiable para NVMe con Intel RST/VMD.
+		// (Verificado: MSFT devuelve 60 °C cuando la temperatura real es 28 °C.)
+		dh.TemperatureC = report.MeasuredValueStatus("not_supported")
+		dh.SmartSource = "msft_nvme_fallback"
+	} else {
+		dh.TemperatureC = report.MeasuredValueOK(int(rc.Temperature))
+		dh.SmartSource = "msft_reliability"
+	}
+
 	// Regla de calidad: Wear=0 solo es fiable si PowerOnHours confirma actividad real.
-	// MSFT_StorageReliabilityCounter devuelve Wear=0 y PowerOnHours=0 en algunos NVMe
-	// aunque el controlador no exponga realmente el contador de desgaste.
 	if rc.Wear == 0 && rc.PowerOnHours == 0 {
 		dh.WearPct = report.MeasuredValueStatus("not_supported")
 	} else {
@@ -201,7 +244,6 @@ func setMSFTCounters(dh *report.DiskHealth, objectId, serial string) {
 	if rc.PowerOnHours > 0 {
 		dh.PowerOnHours = report.MeasuredValueOKPtr(int(rc.PowerOnHours))
 	}
-	dh.SmartSource = "msft_reliability"
 }
 
 // wqlEscape escapa barras y comillas dobles en un literal de cadena WQL.
