@@ -420,12 +420,18 @@ func cmdCheckToken(args []string) {
 	token     := fs.String("token",     "", "token de alta a comprobar")
 	server    := fs.String("server",    "", "URL base del servidor")
 	installer := fs.Bool("installer",  false, "modo instalador: salida 0 cuando el servidor no responde")
-	ui        := fs.Bool("ui",         false, "modo UI: muestra MessageBoxW con el resultado")
+	ui        := fs.Bool("ui",         false, "modo UI: MessageBoxW con Si/No para token valido")
+	uiInfo    := fs.Bool("ui-info",    false, "modo UI informativo: solo Aceptar, sin pregunta")
 	_ = fs.Parse(args)
 
 	if *token == "" || *server == "" {
-		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url> [--installer] [--ui]")
+		fmt.Fprintln(os.Stderr, "uso: guaitiq-agent.exe check-token --token <token> --server <url> [--installer] [--ui] [--ui-info]")
 		os.Exit(2)
+	}
+
+	if *uiInfo {
+		cmdCheckTokenUIInfo(*server, *token)
+		return
 	}
 
 	if *ui {
@@ -601,6 +607,51 @@ func showMsgBox(text, title string, style uint32) int32 {
 		uintptr(unsafe.Pointer(captionUTF16)),
 		uintptr(style))
 	return int32(ret)
+}
+
+// cmdCheckTokenUIInfo verifica el token y muestra el resultado con un único botón Aceptar.
+// Salida: 0 (válido), 1 (inválido), 2 (sin conexión). Sin pregunta Sí/No.
+func cmdCheckTokenUIInfo(server, token string) {
+	const title = "Instalación de Guaitiq Agent"
+	const (
+		mbOK   uint32 = 0x00
+		mbInfo uint32 = 0x40
+		mbWarn uint32 = 0x30
+	)
+
+	result, _, err := client.CheckToken(server, token)
+	if err != nil {
+		if err == client.ErrCheckUnauthorized {
+			showMsgBox("El token no es válido o ha sido revocado.", title, mbOK|mbWarn)
+			os.Exit(1)
+		}
+		showMsgBox("No se puede conectar con el servidor.\nComprueba la dirección y la conexión.", title, mbOK|mbWarn)
+		os.Exit(2)
+	}
+
+	var msg string
+	switch result.Scope {
+	case "site":
+		cliente := "Pendiente de asignar"
+		if result.ClientName != nil {
+			cliente = *result.ClientName
+		}
+		sede := "Pendiente de asignar"
+		if result.SiteName != nil {
+			sede = *result.SiteName
+		}
+		msg = fmt.Sprintf("Token válido: cliente %s · sede %s", cliente, sede)
+	case "client":
+		cliente := "Pendiente de asignar"
+		if result.ClientName != nil {
+			cliente = *result.ClientName
+		}
+		msg = fmt.Sprintf("Token válido: cliente %s · sede Pendiente de asignar", cliente)
+	default:
+		msg = "Token válido (el equipo quedará en Pendientes de asignar)"
+	}
+	showMsgBox(msg, title, mbOK|mbInfo)
+	os.Exit(0)
 }
 
 // cmdCheckTokenUI verifica el token y muestra el resultado en un MessageBoxW.
