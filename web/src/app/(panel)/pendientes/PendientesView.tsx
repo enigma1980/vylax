@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { PendingDeviceRow, ClientSimple } from '@/lib/dashboard';
 import type { TokenRow } from '@/lib/sites-tokens';
+import { TokenCopyPanel } from '@/components/token-copy-panel';
 
 // ─── Estilos base ─────────────────────────────────────────────────────────────
 
@@ -71,10 +72,8 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
 
   // Token
   const [token,              setToken]          = useState<TokenRow | null>(orgToken);
-  const [fullToken,          setFullToken]       = useState<string | null>(null);
   const [tokenLoading,       setTokenLoading]    = useState(false);
   const [tokenError,         setTokenError]      = useState('');
-  const [tokenCopied,        setTokenCopied]     = useState(false);
   const [showRegenConfirm,   setShowRegenConfirm] = useState(false);
 
   // Modal de asignación
@@ -88,9 +87,8 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
     try {
       const res = await fetch('/api/pendientes/token', { method: 'POST' });
       if (!res.ok) { const b = await res.json() as { error?: string }; setTokenError(b.error ?? 'Error'); return; }
-      const data = await res.json() as { fullToken: string; token: TokenRow };
+      const data = await res.json() as { token: TokenRow };
       setToken(data.token);
-      setFullToken(data.fullToken);
     } catch { setTokenError('Error de red'); }
     finally { setTokenLoading(false); }
   }
@@ -101,9 +99,8 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
     try {
       const res = await fetch(`/api/pendientes/token/${token.id}/rotate`, { method: 'POST' });
       if (!res.ok) { const b = await res.json() as { error?: string }; setTokenError(b.error ?? 'Error'); return; }
-      const data = await res.json() as { fullToken: string; token: TokenRow };
+      const data = await res.json() as { token: TokenRow };
       setToken(data.token);
-      setFullToken(data.fullToken);
     } catch { setTokenError('Error de red'); }
     finally { setTokenLoading(false); }
   }
@@ -115,18 +112,8 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
       const res = await fetch(`/api/pendientes/token/${token.id}/revoke`, { method: 'POST' });
       if (!res.ok) { const b = await res.json() as { error?: string }; setTokenError(b.error ?? 'Error'); return; }
       setToken(null);
-      setFullToken(null);
     } catch { setTokenError('Error de red'); }
     finally { setTokenLoading(false); }
-  }
-
-  function copyInstallCmd() {
-    if (!fullToken) return;
-    const cmd = `msiexec /i guaitiq-agent.msi TOKEN=${fullToken} /qn`;
-    navigator.clipboard.writeText(cmd).then(() => {
-      setTokenCopied(true);
-      setTimeout(() => setTokenCopied(false), 3000);
-    });
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -156,26 +143,22 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
           </p>
 
           {!token ? (
-            <button style={btnPrimary} onClick={handleCreateToken} disabled={tokenLoading}>
-              {tokenLoading ? 'Creando…' : 'Crear token general'}
-            </button>
+            <>
+              <button style={btnPrimary} onClick={handleCreateToken} disabled={tokenLoading}>
+                {tokenLoading ? 'Creando…' : 'Crear token general'}
+              </button>
+              {tokenError && <p style={{ ...errorStyle, marginTop: '8px' }}>{tokenError}</p>}
+            </>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <code style={{ background: '#0A0F1E', border: '1px solid var(--border)', borderRadius: '6px', padding: '6px 10px', fontSize: '13px', fontFamily: 'monospace' }}>
-                  {token.tokenPrefix}…
-                </code>
-
-                {fullToken ? (
-                  <button style={tokenCopied ? { ...btnPrimary, opacity: 0.8 } : btnPrimary} onClick={copyInstallCmd}>
-                    {tokenCopied ? '✓ Copiado' : 'Copiar comando de instalación'}
-                  </button>
-                ) : (
-                  <span style={{ fontSize: '12px', color: 'var(--text-sec)', fontStyle: 'italic' }}>
-                    Token ya creado — regenera para obtener uno nuevo
-                  </span>
-                )}
-
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ background: '#0A0F1E', border: '1px solid var(--border)', borderRadius: '8px', padding: '12px 14px' }}>
+                <TokenCopyPanel
+                  tokenId={token.id}
+                  tokenPrefix={token.tokenPrefix}
+                  hasEncryptedToken={token.hasEncryptedToken}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button style={btnBase} onClick={() => { setTokenError(''); setShowRegenConfirm(true); }} disabled={tokenLoading}>
                   Regenerar
                 </button>
@@ -183,20 +166,9 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
                   {tokenLoading ? '…' : 'Revocar'}
                 </button>
               </div>
-
-              {fullToken && (
-                <div style={{ background: '#0A0F1E', border: '1px solid var(--border)', borderRadius: '6px', padding: '10px 12px' }}>
-                  <p style={{ margin: '0 0 4px', fontSize: '12px', color: '#94A3B8' }}>Comando de instalación (cópialo ahora — no se guardará):</p>
-                  <code style={{ fontSize: '12px', fontFamily: 'monospace', wordBreak: 'break-all', color: '#E2E8F0' }}>
-                    msiexec /i guaitiq-agent.msi TOKEN={fullToken} /qn
-                  </code>
-                </div>
-              )}
-
               {tokenError && <p style={errorStyle}>{tokenError}</p>}
             </div>
           )}
-          {!token && tokenError && <p style={{ ...errorStyle, marginTop: '8px' }}>{tokenError}</p>}
         </div>
       )}
 

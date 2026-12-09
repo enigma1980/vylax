@@ -1,7 +1,7 @@
 import { db } from '@/db';
 import { clients, sites, devices, enrollmentTokens, auditLog } from '@/db/schema';
 import { and, eq, ne, count, sql } from 'drizzle-orm';
-import { generateEnrollmentToken, sha256hex, tokenPrefix as makePrefix } from './crypto';
+import { generateEnrollmentToken, sha256hex, tokenPrefix as makePrefix, encryptValue, decryptValue } from './crypto';
 
 export interface SiteRow {
   id:          string;
@@ -12,14 +12,15 @@ export interface SiteRow {
 }
 
 export interface TokenRow {
-  id:          string;
-  label:       string;
-  tokenPrefix: string;
-  siteId:      string | null;
-  siteName:    string | null;
-  revokedAt:   string | null;
-  createdAt:   string;
-  lastUsedAt:  string | null;
+  id:                string;
+  label:             string;
+  tokenPrefix:       string;
+  siteId:            string | null;
+  siteName:          string | null;
+  revokedAt:         string | null;
+  createdAt:         string;
+  lastUsedAt:        string | null;
+  hasEncryptedToken: boolean; // false → token legacy, no recuperable
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +174,7 @@ export async function getTokens(orgId: string, clientId: string): Promise<TokenR
     revoked_at: string | null;
     created_at: string;
     last_used_at: string | null;
+    has_encrypted_token: boolean;
   }>(sql`
     SELECT
       et.id,
@@ -182,7 +184,8 @@ export async function getTokens(orgId: string, clientId: string): Promise<TokenR
       s.name   AS site_name,
       et.revoked_at,
       et.created_at,
-      (SELECT MAX(d.created_at) FROM devices d WHERE d.enrollment_token_id = et.id) AS last_used_at
+      (SELECT MAX(d.created_at) FROM devices d WHERE d.enrollment_token_id = et.id) AS last_used_at,
+      (et.token_encrypted IS NOT NULL) AS has_encrypted_token
     FROM enrollment_tokens et
     LEFT JOIN sites s ON s.id = et.site_id
     WHERE et.organization_id = ${orgId}
@@ -191,14 +194,15 @@ export async function getTokens(orgId: string, clientId: string): Promise<TokenR
   `);
 
   return (rows as Array<typeof rows[0]>).map(r => ({
-    id:          r.id,
-    label:       r.label,
-    tokenPrefix: r.token_prefix,
-    siteId:      r.site_id,
-    siteName:    r.site_name,
-    revokedAt:   r.revoked_at   ? new Date(r.revoked_at).toISOString()   : null,
-    createdAt:   r.created_at   ? new Date(r.created_at).toISOString()   : new Date().toISOString(),
-    lastUsedAt:  r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
+    id:                r.id,
+    label:             r.label,
+    tokenPrefix:       r.token_prefix,
+    siteId:            r.site_id,
+    siteName:          r.site_name,
+    revokedAt:         r.revoked_at   ? new Date(r.revoked_at).toISOString()   : null,
+    createdAt:         r.created_at   ? new Date(r.created_at).toISOString()   : new Date().toISOString(),
+    lastUsedAt:        r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
+    hasEncryptedToken: Boolean(r.has_encrypted_token),
   }));
 }
 
@@ -219,15 +223,17 @@ export async function createToken(
   const fullToken = generateEnrollmentToken();
   const hash      = sha256hex(fullToken);
   const prefix    = makePrefix(fullToken);
+  const encrypted = encryptValue(fullToken);
 
   const [t] = await db.transaction(async tx => {
     const [rec] = await tx.insert(enrollmentTokens).values({
-      organizationId: orgId,
-      clientId:    data.clientId,
-      siteId:      data.siteId,
-      tokenHash:   hash,
-      tokenPrefix: prefix,
-      label:       data.label,
+      organizationId:  orgId,
+      clientId:        data.clientId,
+      siteId:          data.siteId,
+      tokenHash:       hash,
+      tokenPrefix:     prefix,
+      tokenEncrypted:  encrypted,
+      label:           data.label,
     }).returning();
     await tx.insert(auditLog).values({
       userId, orgId, event: 'token_created',
@@ -238,14 +244,15 @@ export async function createToken(
 
   return {
     token: {
-      id:          t.id,
-      label:       t.label,
-      tokenPrefix: t.tokenPrefix,
-      siteId:      t.siteId,
-      siteName:    null,
-      revokedAt:   null,
-      createdAt:   t.createdAt!.toISOString(),
-      lastUsedAt:  null,
+      id:                t.id,
+      label:             t.label,
+      tokenPrefix:       t.tokenPrefix,
+      siteId:            t.siteId,
+      siteName:          null,
+      revokedAt:         null,
+      createdAt:         t.createdAt!.toISOString(),
+      lastUsedAt:        null,
+      hasEncryptedToken: true,
     },
     fullToken,
   };
@@ -341,8 +348,10 @@ export async function getOrgToken(orgId: string): Promise<TokenRow | null> {
   const rows = await db.execute<{
     id: string; label: string; token_prefix: string;
     revoked_at: string | null; created_at: string;
+    has_encrypted_token: boolean;
   }>(sql`
-    SELECT id, label, token_prefix, revoked_at, created_at
+    SELECT id, label, token_prefix, revoked_at, created_at,
+           (token_encrypted IS NOT NULL) AS has_encrypted_token
     FROM enrollment_tokens
     WHERE organization_id = ${orgId}
       AND client_id IS NULL
@@ -353,14 +362,15 @@ export async function getOrgToken(orgId: string): Promise<TokenRow | null> {
   if (!rows[0]) return null;
   const r = rows[0];
   return {
-    id:          r.id,
-    label:       r.label,
-    tokenPrefix: r.token_prefix,
-    siteId:      null,
-    siteName:    null,
-    revokedAt:   null,
-    createdAt:   r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
-    lastUsedAt:  null,
+    id:                r.id,
+    label:             r.label,
+    tokenPrefix:       r.token_prefix,
+    siteId:            null,
+    siteName:          null,
+    revokedAt:         null,
+    createdAt:         r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    lastUsedAt:        null,
+    hasEncryptedToken: Boolean(r.has_encrypted_token),
   };
 }
 
@@ -372,14 +382,16 @@ export async function createOrgToken(
   const fullToken = generateEnrollmentToken();
   const hash      = sha256hex(fullToken);
   const prefix    = makePrefix(fullToken);
+  const encrypted = encryptValue(fullToken);
 
   const [t] = await db.transaction(async tx => {
     const [rec] = await tx.insert(enrollmentTokens).values({
-      organizationId: orgId,
-      clientId:    null,
-      siteId:      null,
-      tokenHash:   hash,
-      tokenPrefix: prefix,
+      organizationId:  orgId,
+      clientId:        null,
+      siteId:          null,
+      tokenHash:       hash,
+      tokenPrefix:     prefix,
+      tokenEncrypted:  encrypted,
       label,
     }).returning();
     await tx.insert(auditLog).values({
@@ -394,6 +406,7 @@ export async function createOrgToken(
       id: t.id, label: t.label, tokenPrefix: t.tokenPrefix,
       siteId: null, siteName: null, revokedAt: null,
       createdAt: t.createdAt!.toISOString(), lastUsedAt: null,
+      hasEncryptedToken: true,
     },
     fullToken,
   };
@@ -413,18 +426,20 @@ export async function rotateOrgToken(
   const fullToken = generateEnrollmentToken();
   const hash      = sha256hex(fullToken);
   const prefix    = makePrefix(fullToken);
+  const encrypted = encryptValue(fullToken);
 
   const [t] = await db.transaction(async tx => {
     await tx.update(enrollmentTokens)
       .set({ revokedAt: new Date() })
       .where(eq(enrollmentTokens.id, tokenId));
     const [rec] = await tx.insert(enrollmentTokens).values({
-      organizationId: orgId,
-      clientId:    null,
-      siteId:      null,
-      tokenHash:   hash,
-      tokenPrefix: prefix,
-      label:       old!.label,
+      organizationId:  orgId,
+      clientId:        null,
+      siteId:          null,
+      tokenHash:       hash,
+      tokenPrefix:     prefix,
+      tokenEncrypted:  encrypted,
+      label:           old!.label,
     }).returning();
     await tx.insert(auditLog).values([
       { userId, orgId, event: 'token_revoked', metadata: { tokenId, clientId: null, reason: 'rotate' } },
@@ -438,6 +453,7 @@ export async function rotateOrgToken(
       id: t.id, label: t.label, tokenPrefix: t.tokenPrefix,
       siteId: null, siteName: null, revokedAt: null,
       createdAt: t.createdAt!.toISOString(), lastUsedAt: null,
+      hasEncryptedToken: true,
     },
     fullToken,
   };
@@ -457,18 +473,20 @@ export async function rotateToken(
   const fullToken = generateEnrollmentToken();
   const hash      = sha256hex(fullToken);
   const prefix    = makePrefix(fullToken);
+  const encrypted = encryptValue(fullToken);
 
   const [t] = await db.transaction(async tx => {
     await tx.update(enrollmentTokens)
       .set({ revokedAt: new Date() })
       .where(eq(enrollmentTokens.id, tokenId));
     const [rec] = await tx.insert(enrollmentTokens).values({
-      organizationId: orgId,
-      clientId:    old!.clientId,
-      siteId:      old!.siteId,
-      tokenHash:   hash,
-      tokenPrefix: prefix,
-      label:       old!.label,
+      organizationId:  orgId,
+      clientId:        old!.clientId,
+      siteId:          old!.siteId,
+      tokenHash:       hash,
+      tokenPrefix:     prefix,
+      tokenEncrypted:  encrypted,
+      label:           old!.label,
     }).returning();
     await tx.insert(auditLog).values([
       { userId, orgId, event: 'token_revoked', metadata: { tokenId, clientId: old!.clientId, reason: 'rotate' } },
@@ -479,15 +497,41 @@ export async function rotateToken(
 
   return {
     token: {
-      id:          t.id,
-      label:       t.label,
-      tokenPrefix: t.tokenPrefix,
-      siteId:      t.siteId,
-      siteName:    null,
-      revokedAt:   null,
-      createdAt:   t.createdAt!.toISOString(),
-      lastUsedAt:  null,
+      id:                t.id,
+      label:             t.label,
+      tokenPrefix:       t.tokenPrefix,
+      siteId:            t.siteId,
+      siteName:          null,
+      revokedAt:         null,
+      createdAt:         t.createdAt!.toISOString(),
+      lastUsedAt:        null,
+      hasEncryptedToken: true,
     },
     fullToken,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Revelar token completo (descifrado) — solo admins; registra en audit_log
+// ---------------------------------------------------------------------------
+
+export async function revealToken(
+  orgId: string,
+  userId: string,
+  tokenId: string,
+): Promise<string | null> {
+  const token = await db.query.enrollmentTokens.findFirst({
+    where: and(eq(enrollmentTokens.id, tokenId), eq(enrollmentTokens.organizationId, orgId)),
+  });
+  if (!token) notFound('Token no encontrado');
+  if (!token!.tokenEncrypted) return null;
+
+  const fullToken = decryptValue(token!.tokenEncrypted);
+
+  await db.insert(auditLog).values({
+    userId, orgId, event: 'token_copied',
+    metadata: { tokenId, tokenPrefix: token!.tokenPrefix },
+  });
+
+  return fullToken;
 }

@@ -17,7 +17,7 @@ export async function POST(_req: NextRequest, { params }: RouteContext) {
 
   try {
     const result = await rotateOrgToken(session.orgId, session.userId, tokenId);
-    return NextResponse.json({ fullToken: result.fullToken, token: result.token }, { status: 201 });
+    return NextResponse.json({ token: result.token }, { status: 201 });
   } catch (e) {
     const err = e as { httpStatus?: number; message?: string };
     return NextResponse.json({ error: err.message ?? 'Error interno' }, { status: err.httpStatus ?? 500 });

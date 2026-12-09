@@ -28,6 +28,7 @@
     "test:ajustes-cliente": "dotenv -e .env.local -- tsx --test test/ajustes-cliente.test.ts",
     "test:device-detail": "dotenv -e .env.local -- tsx --test test/device-detail.test.ts",
     "test:device-actions": "dotenv -e .env.local -- tsx --test test/device-actions.test.ts",
+    "test:token-reveal": "dotenv -e .env.local -- tsx --test test/token-reveal.test.ts",
     "test:pendientes": "dotenv -e .env.local -- tsx --test test/pendientes.test.ts",
     "test:enroll-check": "dotenv -e .env.local -- tsx --test test/enroll-check.test.ts",
     "test:installed": "tsx --test test/installed-event.test.ts",

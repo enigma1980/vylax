@@ -7,6 +7,7 @@ import { applyFilters, computeCounts, hasIssues, type FilterType } from '@/lib/d
 import { useBreadcrumb } from '@/lib/breadcrumb';
 import type { ClientDetail, DeviceRow } from '@/lib/dashboard';
 import type { SiteRow, TokenRow } from '@/lib/sites-tokens';
+import { TokenCopyPanel } from '@/components/token-copy-panel';
 
 interface Props {
   client:  ClientDetail;
@@ -357,19 +358,18 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
 // ---------------------------------------------------------------------------
 
 function AddDeviceButton({ clientId }: { clientId: string }) {
-  const [open,    setOpen]    = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [token,   setToken]   = useState<string | null>(null);
-  const [err,     setErr]     = useState<string | null>(null);
-  const [copied,  setCopied]  = useState(false);
+  const [open,      setOpen]      = useState(false);
+  const [loading,   setLoading]   = useState(false);
+  const [tokenRow,  setTokenRow]  = useState<TokenRow | null>(null);
+  const [err,       setErr]       = useState<string | null>(null);
 
   const generate = useCallback(async () => {
     setLoading(true); setErr(null);
     try {
       const res = await fetch(`/api/clientes/${clientId}/tokens`, { method: 'POST' });
       if (!res.ok) throw new Error(await res.text());
-      const data = await res.json() as { fullToken: string };
-      setToken(data.fullToken);
+      const data = await res.json() as { token: TokenRow };
+      setTokenRow(data.token);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Error desconocido');
     } finally {
@@ -377,14 +377,7 @@ function AddDeviceButton({ clientId }: { clientId: string }) {
     }
   }, [clientId]);
 
-  function open_modal() { setOpen(true); setToken(null); setErr(null); }
-
-  function copyCommand() {
-    if (!token) return;
-    navigator.clipboard.writeText(`guaitiq-agent.exe --token ${token}`).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+  function open_modal() { setOpen(true); setTokenRow(null); setErr(null); }
 
   return (
     <>
@@ -407,7 +400,7 @@ function AddDeviceButton({ clientId }: { clientId: string }) {
           onClick={e => { if (e.target === e.currentTarget) setOpen(false); }}>
           <div style={{
             background: '#16171A', border: '1px solid var(--border)',
-            borderRadius: '14px', padding: '28px', width: '100%', maxWidth: '480px',
+            borderRadius: '14px', padding: '28px', width: '100%', maxWidth: '500px',
             display: 'flex', flexDirection: 'column', gap: '16px',
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -424,11 +417,10 @@ function AddDeviceButton({ clientId }: { clientId: string }) {
               </button>
             </div>
 
-            {!token ? (
+            {!tokenRow ? (
               <>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-sec)' }}>
                   Genera un token de alta para instalar el agente en un nuevo equipo.
-                  El token completo solo se muestra una vez.
                 </p>
                 {err && <p style={{ margin: 0, fontSize: '13px', color: 'var(--red)' }}>{err}</p>}
                 <button type="button" onClick={generate} disabled={loading}
@@ -444,24 +436,28 @@ function AddDeviceButton({ clientId }: { clientId: string }) {
             ) : (
               <>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-sec)' }}>
-                  Ejecuta este comando en el equipo a dar de alta. El token no se puede recuperar.
+                  Instala el agente con el comando copiado o descarga el instalador MSI.
                 </p>
                 <div style={{
                   background: 'var(--bg)', border: '1px solid var(--border)',
                   borderRadius: '8px', padding: '12px 14px',
-                  fontFamily: 'monospace', fontSize: '12px', color: 'var(--accent)',
-                  wordBreak: 'break-all', userSelect: 'all',
                 }}>
-                  guaitiq-agent.exe --token {token}
+                  <TokenCopyPanel
+                    tokenId={tokenRow.id}
+                    tokenPrefix={tokenRow.tokenPrefix}
+                    hasEncryptedToken={tokenRow.hasEncryptedToken}
+                  />
                 </div>
-                <button type="button" onClick={copyCommand}
-                  style={{
-                    border: '1px solid var(--border)', background: 'none', color: 'var(--text)',
-                    borderRadius: '8px', padding: '10px 16px',
-                    font: 'inherit', fontSize: '13px', cursor: 'pointer',
-                  }}>
-                  {copied ? '¡Copiado!' : 'Copiar comando de instalación'}
-                </button>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="button" onClick={() => setOpen(false)}
+                    style={{
+                      border: 0, background: 'var(--accent)', color: '#0B1220',
+                      borderRadius: '8px', padding: '10px 16px',
+                      font: 'inherit', fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+                    }}>
+                    Hecho
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -935,26 +931,17 @@ function TokensTab({
   role:       string;
   onRefresh: () => void;
 }) {
-  const [modal,       setModal]       = useState<'create' | 'show' | 'revoke' | 'rotate_confirm' | 'rotate_show' | null>(null);
-  const [current,     setCurrent]     = useState<TokenRow | null>(null);
-  const [fullToken,   setFullToken]   = useState<string | null>(null);
-  const [label,       setLabel]       = useState('');
-  const [siteId,      setSiteId]      = useState<string>('');
-  const [loading,     setLoading]     = useState(false);
-  const [err,         setErr]         = useState<string | null>(null);
-  const [copied,      setCopied]      = useState(false);
+  const [modal,   setModal]   = useState<'create' | 'revoke' | 'rotate_confirm' | null>(null);
+  const [current, setCurrent] = useState<TokenRow | null>(null);
+  const [label,   setLabel]   = useState('');
+  const [siteId,  setSiteId]  = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [err,     setErr]     = useState<string | null>(null);
 
-  function openCreate() { setModal('create'); setLabel(''); setSiteId(''); setErr(null); setFullToken(null); }
+  function openCreate() { setModal('create'); setLabel(''); setSiteId(''); setErr(null); }
   function openRevoke(t: TokenRow) { setModal('revoke'); setCurrent(t); setErr(null); }
   function openRotate(t: TokenRow) { setModal('rotate_confirm'); setCurrent(t); setErr(null); }
-  function close() { setModal(null); setCurrent(null); setFullToken(null); }
-
-  function copyCommand() {
-    if (!fullToken) return;
-    navigator.clipboard.writeText(`guaitiq-agent.exe --token ${fullToken}`).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+  function close() { setModal(null); setCurrent(null); }
 
   async function createNewToken() {
     setLoading(true); setErr(null);
@@ -964,10 +951,7 @@ function TokensTab({
         body: JSON.stringify({ label: label.trim() || `Token ${new Date().toLocaleDateString('es')}`, siteId: siteId || null }),
       });
       if (!res.ok) { const d = await res.json() as { error?: string }; throw new Error(d.error ?? 'Error'); }
-      const data = await res.json() as { fullToken: string };
-      setFullToken(data.fullToken);
-      setModal('show');
-      onRefresh();
+      close(); onRefresh();
     } catch (e) { setErr(e instanceof Error ? e.message : 'Error'); }
     finally { setLoading(false); }
   }
@@ -989,10 +973,7 @@ function TokensTab({
     try {
       const res = await fetch(`/api/clientes/${clientId}/tokens/${current.id}/rotate`, { method: 'POST' });
       if (!res.ok) { const d = await res.json() as { error?: string }; throw new Error(d.error ?? 'Error'); }
-      const data = await res.json() as { fullToken: string };
-      setFullToken(data.fullToken);
-      setModal('rotate_show');
-      onRefresh();
+      close(); onRefresh();
     } catch (e) { setErr(e instanceof Error ? e.message : 'Error'); }
     finally { setLoading(false); }
   }
@@ -1035,52 +1016,66 @@ function TokensTab({
       </div>
 
       <div style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '12px', overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '600px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '560px' }}>
           <thead>
             <tr style={{ color: 'var(--text-sec)', fontSize: '12px', textAlign: 'left' }}>
-              {['Etiqueta', 'Prefijo', 'Sede', 'Estado', 'Creado', 'Último uso', ...(role === 'admin' ? ['Acciones'] : [])].map(h => (
+              {['Etiqueta / Instalación', 'Sede', 'Estado', 'Creado', 'Último uso', ...(role === 'admin' ? ['Acciones'] : [])].map(h => (
                 <th key={h} style={{ padding: '12px', fontWeight: 500, borderBottom: '1px solid var(--border)' }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {tokens.length === 0 ? (
-              <tr><td colSpan={role === 'admin' ? 7 : 6} style={{ padding: '24px', textAlign: 'center', color: 'var(--text-sec)' }}>
+              <tr><td colSpan={role === 'admin' ? 6 : 5} style={{ padding: '24px', textAlign: 'center', color: 'var(--text-sec)' }}>
                 Sin tokens creados
               </td></tr>
             ) : tokens.map(t => (
-              <tr key={t.id}>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529', fontWeight: 500 }}>{t.label}</td>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529', fontFamily: 'monospace', fontSize: '12px', color: 'var(--accent)' }}>
-                  {t.tokenPrefix}…
-                </td>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)' }}>
-                  {t.siteName ?? 'Asignación por IP'}
-                </td>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
-                  <span style={{
-                    fontSize: '12px', fontWeight: 600, padding: '3px 9px', borderRadius: '999px',
-                    color: t.revokedAt ? 'var(--text-sec)' : 'var(--green)',
-                    background: t.revokedAt ? 'rgba(148,163,171,0.1)' : 'rgba(52,211,153,0.1)',
-                  }}>
-                    {t.revokedAt ? 'Revocado' : 'Activo'}
-                  </span>
-                </td>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)' }}>{fmtDate(t.createdAt)}</td>
-                <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)' }}>{fmtDate(t.lastUsedAt)}</td>
-                {role === 'admin' && (
-                  <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
-                    <span style={{ display: 'flex', gap: '6px' }}>
-                      {!t.revokedAt && (
-                        <>
-                          <button type="button" onClick={() => openRotate(t)} style={btnSmall(btnSecondary)}>Regenerar</button>
-                          <button type="button" onClick={() => openRevoke(t)} style={btnSmall(btnDanger)}>Revocar</button>
-                        </>
-                      )}
+              <>
+                <tr key={t.id}>
+                  <td style={{ padding: '12px 12px 6px', fontWeight: 500 }}>{t.label}</td>
+                  <td style={{ padding: '12px 12px 6px', color: 'var(--text-sec)' }}>{t.siteName ?? 'Asignación por IP'}</td>
+                  <td style={{ padding: '12px 12px 6px' }}>
+                    <span style={{
+                      fontSize: '12px', fontWeight: 600, padding: '3px 9px', borderRadius: '999px',
+                      color: t.revokedAt ? 'var(--text-sec)' : 'var(--green)',
+                      background: t.revokedAt ? 'rgba(148,163,171,0.1)' : 'rgba(52,211,153,0.1)',
+                    }}>
+                      {t.revokedAt ? 'Revocado' : 'Activo'}
                     </span>
                   </td>
+                  <td style={{ padding: '12px 12px 6px', color: 'var(--text-sec)' }}>{fmtDate(t.createdAt)}</td>
+                  <td style={{ padding: '12px 12px 6px', color: 'var(--text-sec)' }}>{fmtDate(t.lastUsedAt)}</td>
+                  {role === 'admin' && (
+                    <td style={{ padding: '12px 12px 6px' }}>
+                      <span style={{ display: 'flex', gap: '6px' }}>
+                        {!t.revokedAt && (
+                          <>
+                            <button type="button" onClick={() => openRotate(t)} style={btnSmall(btnSecondary)}>Regenerar</button>
+                            <button type="button" onClick={() => openRevoke(t)} style={btnSmall(btnDanger)}>Revocar</button>
+                          </>
+                        )}
+                      </span>
+                    </td>
+                  )}
+                </tr>
+                {!t.revokedAt && (
+                  <tr key={`${t.id}-panel`}>
+                    <td colSpan={role === 'admin' ? 6 : 5}
+                      style={{ padding: '0 12px 12px', borderBottom: '1px solid #232529' }}>
+                      <TokenCopyPanel
+                        tokenId={t.id}
+                        tokenPrefix={t.tokenPrefix}
+                        hasEncryptedToken={t.hasEncryptedToken}
+                      />
+                    </td>
+                  </tr>
                 )}
-              </tr>
+                {t.revokedAt && (
+                  <tr key={`${t.id}-sep`}>
+                    <td colSpan={role === 'admin' ? 6 : 5} style={{ padding: 0, borderBottom: '1px solid #232529' }} />
+                  </tr>
+                )}
+              </>
             ))}
           </tbody>
         </table>
@@ -1124,37 +1119,6 @@ function TokensTab({
                 style={{ ...btnPrimary, opacity: loading ? 0.7 : 1, cursor: loading ? 'not-allowed' : 'pointer' }}>
                 {loading ? 'Generando…' : 'Generar token'}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal mostrar token completo (crear o rotar) */}
-      {(modal === 'show' || modal === 'rotate_show') && fullToken && (
-        <div role="dialog" aria-modal="true" aria-label="Token generado"
-          style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.6)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
-          onClick={e => { if (e.target === e.currentTarget) close(); }}>
-          <div style={{ background: '#16171A', border: '1px solid var(--border)', borderRadius: '14px',
-            padding: '28px', width: '100%', maxWidth: '520px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 600 }}>
-              {modal === 'rotate_show' ? 'Token regenerado' : 'Token de alta generado'}
-            </h2>
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-sec)' }}>
-              Copia el comando ahora. Este token <strong style={{ color: 'var(--text)' }}>no se puede recuperar</strong> una vez cerrado este diálogo.
-            </p>
-            <div style={{
-              background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px',
-              padding: '12px 14px', fontFamily: 'monospace', fontSize: '12px', color: 'var(--accent)',
-              wordBreak: 'break-all', userSelect: 'all',
-            }}>
-              guaitiq-agent.exe --token {fullToken}
-            </div>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button type="button" onClick={copyCommand} style={btnSecondary}>
-                {copied ? '¡Copiado!' : 'Copiar comando de instalación'}
-              </button>
-              <button type="button" onClick={close} style={btnPrimary}>Hecho</button>
             </div>
           </div>
         </div>

@@ -152,9 +152,10 @@ export const enrollmentTokens = pgTable(
     organizationId: uuid('organization_id').notNull().references(() => organizations.id),
     clientId:       uuid('client_id').references(() => clients.id),   // null → token de org (bandeja)
     siteId:         uuid('site_id').references(() => sites.id),       // null → sin sede asignada
-    tokenHash:      text('token_hash').notNull(),                      // SHA-256 hex del token completo
-    tokenPrefix:    varchar('token_prefix', { length: 8 }).notNull(), // primeros 8 chars (visualización)
-    label:          text('label').notNull(),
+    tokenHash:       text('token_hash').notNull(),                      // SHA-256 hex del token completo
+    tokenPrefix:     varchar('token_prefix', { length: 8 }).notNull(), // primeros 8 chars (visualización)
+    tokenEncrypted:  text('token_encrypted'),                          // AES-256-GCM cifrado; null en tokens legacy
+    label:           text('label').notNull(),
     revokedAt:      tstz('revoked_at'),
     createdAt:      tstz('created_at').notNull().defaultNow(),
   },

@@ -17,7 +17,7 @@ export async function POST() {
       session.userId,
       `Token de org – ${new Date().toLocaleDateString('es')}`,
     );
-    return NextResponse.json({ fullToken: result.fullToken, token: result.token }, { status: 201 });
+    return NextResponse.json({ token: result.token }, { status: 201 });
   } catch (e) {
     const err = e as { httpStatus?: number; message?: string };
     return NextResponse.json({ error: err.message ?? 'Error interno' }, { status: err.httpStatus ?? 500 });

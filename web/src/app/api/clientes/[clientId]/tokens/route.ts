@@ -30,12 +30,12 @@ export async function POST(
   const userSiteId = parsed.success ? (parsed.data.siteId ?? null) : null;
 
   try {
-    const { fullToken } = await createToken(orgId, userId, {
+    const { token } = await createToken(orgId, userId, {
       clientId,
       siteId: userSiteId,
       label:  userLabel ?? `Añadir equipo – ${new Date().toLocaleDateString('es')}`,
     });
-    return NextResponse.json({ fullToken }, { status: 201 });
+    return NextResponse.json({ token }, { status: 201 });
   } catch (e) {
     const err = e as { httpStatus?: number; message?: string };
     return NextResponse.json({ error: err.message ?? 'Error interno' }, { status: err.httpStatus ?? 500 });
