@@ -53,6 +53,8 @@ func main() {
 			cmdNotifyUninstall(os.Args[2:])
 		case "dump":
 			cmdDump(os.Args[2:])
+		case "diag-nvme":
+			cmdDiagNvme()
 		default:
 			diagLogf("subcomando desconocido: %q", os.Args[1])
 			fmt.Fprintf(os.Stderr, "subcomando desconocido: %q\n", os.Args[1])
@@ -90,6 +92,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  notify-uninstall [--reason manual|upgrade]            Notifica una desinstalacion")
 	fmt.Fprintln(os.Stderr, "                   [--initiated-by <usuario>]")
 	fmt.Fprintln(os.Stderr, "  dump [--quick] [--out <archivo>]                      Vuelca metricas por consola")
+	fmt.Fprintln(os.Stderr, "  diag-nvme                                             Diagnóstico Intel RST/VMD (admin)")
 }
 
 // setPriority establece la prioridad del proceso a BELOW_NORMAL.
@@ -719,6 +722,16 @@ func cmdCheckTokenUI(server, token string) {
 		os.Exit(0)
 	}
 	os.Exit(1)
+}
+
+// ---- subcomando: diag-nvme ----
+
+func cmdDiagNvme() {
+	if !client.IsElevated() {
+		fmt.Fprintln(os.Stderr, "diag-nvme requiere privilegios de administrador.")
+		os.Exit(1)
+	}
+	collector.DiagNvme()
 }
 
 // ---- helpers ----
