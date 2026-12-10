@@ -38,7 +38,8 @@
     "test:installed:db": "dotenv -e .env.local -- tsx --test test/installed-event.test.ts",
     "test:verdict": "tsx --test test/disk-verdict.test.ts",
     "test:disk-identity": "tsx --test test/disk-identity.test.ts",
-    "test:disk-registry": "dotenv -e .env.local -- tsx --test test/daily-disk-registry.test.ts"
+    "test:disk-registry": "dotenv -e .env.local -- tsx --test test/daily-disk-registry.test.ts",
+    "diag:jsonb-types": "dotenv -e .env.local -- tsx scripts/diag-jsonb-types.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

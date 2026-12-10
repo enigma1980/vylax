@@ -8,6 +8,7 @@ import {
   type DeviceStatus,
   type SemaphoreLevel,
 } from '@/lib/device-status';
+import { parseJsonbArray } from '@/lib/disk-identity';
 
 export interface ClientOverview {
   id:        string;
@@ -620,7 +621,7 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
     volumes:          r.volumes as DeviceDetail['volumes'],
     antivirus:        r.antivirus as DeviceDetail['antivirus'],
     windowsUpdate:    r.windowsUpdate as DeviceDetail['windowsUpdate'],
-    physicalDisks:    r.physicalDisks as DeviceDetail['physicalDisks'],
+    physicalDisks:    (() => { const pd = parseJsonbArray(r.physicalDisks); return pd.length > 0 ? pd as DeviceDetail['physicalDisks'] : null; })(),
     diskPrevReadings,
     loggedOnUser:     r.loggedOnUser ?? null,
     agentMemBytes:    r.agentMemBytes ?? null,
@@ -774,7 +775,7 @@ export async function getDevicesForClient(orgId: string, clientId: string): Prom
       volumes:          row.volumes as DeviceRow['volumes'],
       antivirus:        row.antivirus as DeviceRow['antivirus'],
       windowsUpdate:    row.windowsUpdate as DeviceRow['windowsUpdate'],
-      physicalDisks:    row.physicalDisks as DeviceRow['physicalDisks'],
+      physicalDisks:    (() => { const pd = parseJsonbArray(row.physicalDisks); return pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null; })(),
       loggedOnUser:     row.loggedOnUser ?? null,
       agentMemBytes:    row.agentMemBytes ?? null,
       network:          row.network as DeviceRow['network'],
@@ -885,7 +886,7 @@ export async function getDevicesForOrg(orgId: string): Promise<DeviceOrgRow[]> {
       volumes:          row.volumes as DeviceRow['volumes'],
       antivirus:        row.antivirus as DeviceRow['antivirus'],
       windowsUpdate:    row.windowsUpdate as DeviceRow['windowsUpdate'],
-      physicalDisks:    row.physicalDisks as DeviceRow['physicalDisks'],
+      physicalDisks:    (() => { const pd = parseJsonbArray(row.physicalDisks); return pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null; })(),
       loggedOnUser:     row.loggedOnUser ?? null,
       agentMemBytes:    row.agentMemBytes ?? null,
       network:          row.network as DeviceRow['network'],

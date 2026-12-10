@@ -9,6 +9,7 @@ import postgres from 'postgres';
 import {
   isGenericSerial,
   normalizeSerial,
+  parseJsonbArray,
 } from '../src/lib/disk-identity.js';
 
 const sql = postgres(process.env.DATABASE_URL!);
@@ -62,9 +63,13 @@ async function main() {
     console.log(`  ${t.padEnd(25)}: ${n}`);
   }
 
-  // ── 2. Analizar solo filas con array de discos ────────────────────────────
-  const diskRows = allRows.filter(r => classifyRow(r.physical_disks) === 'array_discos');
-  console.log(`\n=== filas con array_discos: ${diskRows.length} ===\n`);
+  // ── 2. Analizar discos (incluye string_json y array_discos) ─────────────
+  // parseJsonbArray tolera string_json (doble codificación) igual que el backfill
+  const diskRows = allRows.filter(r => {
+    const t = classifyRow(r.physical_disks);
+    return t === 'array_discos' || t === 'string_json';
+  });
+  console.log(`\n=== filas con discos analizables (array + string_json): ${diskRows.length} ===\n`);
 
   let totalDisks = 0;
   let wouldProcess = 0;
@@ -77,7 +82,7 @@ async function main() {
   const seenSamples = new Set<string>();
 
   for (const row of diskRows) {
-    const disks = row.physical_disks as Record<string, unknown>[];
+    const disks = parseJsonbArray(row.physical_disks) as Record<string, unknown>[];
     for (const d of disks) {
       totalDisks++;
       const fields = new Set(Object.keys(d));

@@ -130,66 +130,66 @@ async function main() {
     // SRV-CLINICA: disco crítico, AV problema, actualizaciones 51d, 2 servicios parados
     {
       cpuAvgPct: 72, memoryUsedAvgPct: 68, ramTotalBytes: gb(32),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 200, 98), vol('D:', 'Datos', 2000, 60)]),
-      antivirus: JSON.stringify(avState('ESET Server Security', false, false)),
-      osInfo:    JSON.stringify(osInfoState('Windows Server 2019', '17763.4252', 'HP')),
-      network:   JSON.stringify(networkState('192.168.1.10', 1000)),
-      windowsUpdate: JSON.stringify(wuState(51, 5)),
-      services:  JSON.stringify(servicesState([
+      volumes: [vol('C:', 'Sistema', 200, 98), vol('D:', 'Datos', 2000, 60)],
+      antivirus: avState('ESET Server Security', false, false),
+      osInfo: osInfoState('Windows Server 2019', '17763.4252', 'HP'),
+      network: networkState('192.168.1.10', 1000),
+      windowsUpdate: wuState(51, 5),
+      services:  servicesState([
         { name: 'wuauserv',      display_name: 'Windows Update' },
         { name: 'SQLSERVERAGENT', display_name: 'SQL Server Agent' },
-      ])),
+      ]),
       agentVersion: '1.0.0', agentMemBytes: mb(28),
     },
     // PC-RECEPCION: ok
     {
       cpuAvgPct: 20, memoryUsedAvgPct: 45, ramTotalBytes: gb(8),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 500, 55), vol('E:', 'Backups', 1000, 30)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715', 'Dell')),
-      network:   JSON.stringify(networkState('192.168.1.21', 100)),
-      windowsUpdate: JSON.stringify(wuState(10, 0)),
+      volumes: [vol('C:', 'Sistema', 500, 55), vol('E:', 'Backups', 1000, 30)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715', 'Dell'),
+      network: networkState('192.168.1.21', 100),
+      windowsUpdate: wuState(10, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(22),
       loggedOnUser: 'CLINICA\\recepcion',
     },
     // PC-CONSULTA1: ok
     {
       cpuAvgPct: 15, memoryUsedAvgPct: 38, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 256, 60)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715', 'HP')),
-      network:   JSON.stringify(networkState('192.168.1.22', 100)),
-      windowsUpdate: JSON.stringify(wuState(8, 0)),
+      volumes: [vol('C:', 'Sistema', 256, 60)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715', 'HP'),
+      network: networkState('192.168.1.22', 100),
+      windowsUpdate: wuState(8, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
     },
     // PC-CONSULTA2: ok
     {
       cpuAvgPct: 10, memoryUsedAvgPct: 30, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 256, 45)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715', 'Lenovo')),
-      network:   JSON.stringify(networkState('192.168.1.23', 100)),
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      volumes: [vol('C:', 'Sistema', 256, 45)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715', 'Lenovo'),
+      network: networkState('192.168.1.23', 100),
+      windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
     },
     // SRV-NORTE: actualizaciones 48d
     {
       cpuAvgPct: 55, memoryUsedAvgPct: 72, ramTotalBytes: gb(64),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 500, 70), vol('D:', 'BBDD', 4000, 55)]),
-      antivirus: JSON.stringify(avState('ESET Server Security', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows Server 2022', '20348.2113', 'HP')),
-      network:   JSON.stringify(networkState('192.168.2.10', 1000)),
-      windowsUpdate: JSON.stringify(wuState(48, 2)),
+      volumes: [vol('C:', 'Sistema', 500, 70), vol('D:', 'BBDD', 4000, 55)],
+      antivirus: avState('ESET Server Security', true, true),
+      osInfo: osInfoState('Windows Server 2022', '20348.2113', 'HP'),
+      network: networkState('192.168.2.10', 1000),
+      windowsUpdate: wuState(48, 2),
       agentVersion: '1.0.0', agentMemBytes: mb(32),
     },
     // PC-NORTE1: ok
     {
       cpuAvgPct: 25, memoryUsedAvgPct: 40, ramTotalBytes: gb(8),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 256, 50)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 10 Pro', '19045.3570', 'HP')),
-      network:   JSON.stringify(networkState('192.168.2.21', 100)),
-      windowsUpdate: JSON.stringify(wuState(12, 0)),
+      volumes: [vol('C:', 'Sistema', 256, 50)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 10 Pro', '19045.3570', 'HP'),
+      network: networkState('192.168.2.21', 100),
+      windowsUpdate: wuState(12, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(18),
     },
   ];
@@ -208,12 +208,12 @@ async function main() {
     // dailyReport
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: JSON.stringify([{ model: 'Samsung 870 EVO 1TB', health: 'Healthy', predict_failure: false, type: 'SSD' }]),
+      physicalDisks: [{ model: 'Samsung 870 EVO 1TB', health: 'Healthy', predict_failure: false, type: 'SSD' }],
       windowsUpdate: s.windowsUpdate,
     });
     // eventos recientes
     await db.insert(schema.agentEvents).values([
-      { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(1), data: JSON.stringify({}) },
+      { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(1), data: {} },
     ]);
   }
 
@@ -240,42 +240,42 @@ async function main() {
     // SRV-MARTI: ok
     {
       cpuAvgPct: 35, memoryUsedAvgPct: 60, ramTotalBytes: gb(32),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 500, 65), vol('D:', 'Datos', 2000, 40)]),
-      antivirus: JSON.stringify(avState('ESET Server Security', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows Server 2022', '20348.2113', 'Dell')),
-      network:   JSON.stringify(networkState('10.0.1.10', 1000)),
-      windowsUpdate: JSON.stringify(wuState(10, 0)),
+      volumes: [vol('C:', 'Sistema', 500, 65), vol('D:', 'Datos', 2000, 40)],
+      antivirus: avState('ESET Server Security', true, true),
+      osInfo: osInfoState('Windows Server 2022', '20348.2113', 'Dell'),
+      network: networkState('10.0.1.10', 1000),
+      windowsUpdate: wuState(10, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(30),
     },
     // PC-ADMIN: ok
     {
       cpuAvgPct: 18, memoryUsedAvgPct: 50, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 500, 50)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715', 'Dell')),
-      network:   JSON.stringify(networkState('10.0.1.21', 100)),
-      windowsUpdate: JSON.stringify(wuState(7, 0)),
+      volumes: [vol('C:', 'Sistema', 500, 50)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715', 'Dell'),
+      network: networkState('10.0.1.21', 100),
+      windowsUpdate: wuState(7, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
       loggedOnUser: 'MARTI\\admin',
     },
     // PC-RECEP: disco al 93 %, sin reportar 4 días
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(8),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 500, 93)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, false)),
-      osInfo:    JSON.stringify(osInfoState('Windows 10 Pro', '19045.3570', 'Lenovo')),
-      network:   JSON.stringify(networkState('10.0.1.22', 100)),
-      windowsUpdate: JSON.stringify(wuState(60, 8)),
+      volumes: [vol('C:', 'Sistema', 500, 93)],
+      antivirus: avState('Windows Defender', true, false),
+      osInfo: osInfoState('Windows 10 Pro', '19045.3570', 'Lenovo'),
+      network: networkState('10.0.1.22', 100),
+      windowsUpdate: wuState(60, 8),
       agentVersion: '1.0.0', agentMemBytes: mb(18),
     },
     // LAPTOP-MARTI: batería
     {
       cpuAvgPct: 30, memoryUsedAvgPct: 55, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 512, 60)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715', 'Dell')),
-      network:   JSON.stringify(networkState('10.0.1.30', 100)),
-      windowsUpdate: JSON.stringify(wuState(15, 0)),
+      volumes: [vol('C:', 'Sistema', 512, 60)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715', 'Dell'),
+      network: networkState('10.0.1.30', 100),
+      windowsUpdate: wuState(15, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(22),
       onBattery: true, loggedOnUser: 'MARTI\\jmarti',
     },
@@ -294,15 +294,15 @@ async function main() {
     });
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: JSON.stringify([{ model: 'WD Blue 500GB', health: 'Healthy', predict_failure: false, type: 'HDD' }]),
+      physicalDisks: [{ model: 'WD Blue 500GB', health: 'Healthy', predict_failure: false, type: 'HDD' }],
       windowsUpdate: s.windowsUpdate,
     });
     await db.insert(schema.agentEvents).values([
-      { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(2), data: JSON.stringify({}) },
+      { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(2), data: {} },
     ]);
     if (d.deviceTypeHint === 'laptop') {
       await db.insert(schema.agentEvents).values({
-        deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: JSON.stringify({ reason: 'normal_shutdown' }),
+        deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: { reason: 'normal_shutdown' },
       });
     }
   }
@@ -332,61 +332,61 @@ async function main() {
     // SRV-VALL: ok
     {
       cpuAvgPct: 42, memoryUsedAvgPct: 55, ramTotalBytes: gb(64),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 1000, 45), vol('D:', 'Backups', 8000, 30)]),
-      antivirus: JSON.stringify(avState('ESET Server Security', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows Server 2019', '17763.4252')),
-      network:   JSON.stringify(networkState('172.16.0.10', 1000)),
-      windowsUpdate: JSON.stringify(wuState(20, 0)),
+      volumes: [vol('C:', 'Sistema', 1000, 45), vol('D:', 'Backups', 8000, 30)],
+      antivirus: avState('ESET Server Security', true, true),
+      osInfo: osInfoState('Windows Server 2019', '17763.4252'),
+      network: networkState('172.16.0.10', 1000),
+      windowsUpdate: wuState(20, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(35),
     },
     // PC-OFICINA1: ok
     {
       cpuAvgPct: 22, memoryUsedAvgPct: 48, ramTotalBytes: gb(8),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 256, 55)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 10 Pro', '19045.3570')),
-      network:   JSON.stringify(networkState('172.16.0.21', 100)),
-      windowsUpdate: JSON.stringify(wuState(14, 0)),
+      volumes: [vol('C:', 'Sistema', 256, 55)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 10 Pro', '19045.3570'),
+      network: networkState('172.16.0.21', 100),
+      windowsUpdate: wuState(14, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(19),
     },
     // PC-OFICINA2: ok
     {
       cpuAvgPct: 18, memoryUsedAvgPct: 42, ramTotalBytes: gb(8),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 256, 48)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 10 Pro', '19045.3570')),
-      network:   JSON.stringify(networkState('172.16.0.22', 100)),
-      windowsUpdate: JSON.stringify(wuState(14, 0)),
+      volumes: [vol('C:', 'Sistema', 256, 48)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 10 Pro', '19045.3570'),
+      network: networkState('172.16.0.22', 100),
+      windowsUpdate: wuState(14, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(19),
     },
     // LAPTOP-VAL1
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 512, 65)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715')),
-      network:   JSON.stringify(networkState('172.16.0.30', 100)),
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      volumes: [vol('C:', 'Sistema', 512, 65)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715'),
+      network: networkState('172.16.0.30', 100),
+      windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
     },
     // LAPTOP-VAL2
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 512, 60)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715')),
-      network:   JSON.stringify(networkState('172.16.0.31', 100)),
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      volumes: [vol('C:', 'Sistema', 512, 60)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715'),
+      network: networkState('172.16.0.31', 100),
+      windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
     },
     // LAPTOP-VAL3
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
-      volumes:   JSON.stringify([vol('C:', 'Sistema', 512, 58)]),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      osInfo:    JSON.stringify(osInfoState('Windows 11 Pro', '22621.2715')),
-      network:   JSON.stringify(networkState('172.16.0.32', 100)),
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      volumes: [vol('C:', 'Sistema', 512, 58)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715'),
+      network: networkState('172.16.0.32', 100),
+      windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
     },
   ];
@@ -402,16 +402,16 @@ async function main() {
     });
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: JSON.stringify([{ model: 'Samsung 870 EVO 500GB', health: 'Healthy', predict_failure: false, type: 'SSD' }]),
+      physicalDisks: [{ model: 'Samsung 870 EVO 500GB', health: 'Healthy', predict_failure: false, type: 'SSD' }],
       windowsUpdate: s.windowsUpdate,
     });
     // Todos los dispositivos tienen boot reciente; laptops además tienen shutdown
     await db.insert(schema.agentEvents).values({
-      deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(d.deviceTypeHint === 'laptop' ? 1 : 0.1), data: JSON.stringify({}),
+      deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(d.deviceTypeHint === 'laptop' ? 1 : 0.1), data: {},
     });
     if (d.deviceTypeHint === 'laptop') {
       await db.insert(schema.agentEvents).values({
-        deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: JSON.stringify({ reason: 'normal_shutdown' }),
+        deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: { reason: 'normal_shutdown' },
       });
     }
   }
@@ -580,14 +580,14 @@ async function main() {
       agentVersion: '1.0.0',
     }).returning();
 
-    const disks = JSON.stringify([disk]);
+    const disks = [disk];
     await db.insert(schema.deviceCurrentState).values({
       deviceId: dev.id, organizationId: org.id,
       physicalDisks: disks,
       cpuAvgPct: 20, memoryUsedAvgPct: 40, ramTotalBytes: gb(16),
-      osInfo: JSON.stringify(osInfoState('Windows 11 Pro', '22631.4602')),
-      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      osInfo: osInfoState('Windows 11 Pro', '22631.4602'),
+      antivirus: avState('Windows Defender', true, true),
+      windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
@@ -598,7 +598,7 @@ async function main() {
       deviceId: dev.id, organizationId: org.id,
       collectedAt,
       physicalDisks: disks,
-      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      windowsUpdate: wuState(5, 0),
     }).onConflictDoNothing();
 
     // physical_disk_registry + disk_daily_readings

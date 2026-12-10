@@ -14,6 +14,7 @@ import {
   normalizeModel,
   normalizeMeasuredValue,
   isGenericSerial,
+  parseJsonbArray,
 } from '../src/lib/disk-identity.js';
 import type { MeasuredValue } from '../src/lib/disk-identity.js';
 
@@ -176,8 +177,8 @@ async function main() {
   let skipped = 0; let processed = 0;
 
   for (const row of rows) {
-    const disks = row.physicalDisks as DiskPayload[] | null;
-    if (!Array.isArray(disks) || disks.length === 0) continue;
+    const disks = parseJsonbArray(row.physicalDisks) as DiskPayload[];
+    if (disks.length === 0) continue;
 
     const collectedDate = row.collectedAt.toISOString().slice(0, 10);
 

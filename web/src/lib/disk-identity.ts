@@ -99,3 +99,21 @@ export function normalizeMeasuredValue(
 
   return raw;
 }
+
+// ---------------------------------------------------------------------------
+// Tolerancia a doble codificación JSONB (string_json)
+// Si PostgreSQL devuelve un string en vez de un array (doble codificación
+// histórica), lo parsea y devuelve el array. Devuelve [] si no es parseable.
+// ---------------------------------------------------------------------------
+export function parseJsonbArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // ignorar — no era JSON válido
+    }
+  }
+  return [];
+}
