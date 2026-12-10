@@ -21,6 +21,7 @@
     "dev:seed-demo": "dotenv -e .env.local -- tsx scripts/seed-demo.ts",
     "backfill:disks": "dotenv -e .env.local -- tsx scripts/backfill-disk-registry.ts",
     "diag:disk-serials": "dotenv -e .env.local -- tsx scripts/diag-disk-serials.ts",
+    "db:migrate-direct": "dotenv -e .env.local -- tsx scripts/db-migrate.ts",
     "test:dashboard": "dotenv -e .env.local -- tsx --test test/device-status.test.ts test/dashboard-isolation.test.ts test/dashboard-overview.test.ts",
     "test:checks": "tsx --test test/device-checks.test.ts",
     "test:enroll": "dotenv -e .env.local -- tsx --test test/enroll-ip-revoke.test.ts",

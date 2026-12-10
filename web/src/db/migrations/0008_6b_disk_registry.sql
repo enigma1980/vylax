@@ -12,22 +12,19 @@ CREATE TABLE IF NOT EXISTS "physical_disk_registry" (
   "replaced_at"         timestamptz,
   "created_at"          timestamptz NOT NULL DEFAULT now()
 );
-
--- Índice único parcial: (org, serial) solo donde serial no es nulo
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "pdr_org_serial_idx"
   ON "physical_disk_registry"("organization_id", "serial")
   WHERE "serial" IS NOT NULL;
-
--- Índice único parcial: (org, serial_windows) solo donde serial_windows no es nulo
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "pdr_org_serial_windows_idx"
   ON "physical_disk_registry"("organization_id", "serial_windows")
   WHERE "serial_windows" IS NOT NULL;
-
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "pdr_device_idx" ON "physical_disk_registry"("device_id");
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "pdr_org_idx"    ON "physical_disk_registry"("organization_id");
-
--- ---------------------------------------------------------------------------
-
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "disk_daily_readings" (
   "id"                       uuid    PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "registry_id"              uuid    NOT NULL REFERENCES "physical_disk_registry"("id"),
@@ -41,7 +38,7 @@ CREATE TABLE IF NOT EXISTS "disk_daily_readings" (
   "power_on_hours"           jsonb,
   "power_cycles"             jsonb,
   "available_spare"          jsonb,
-  "available_spare_threshold"jsonb,
+  "available_spare_threshold" jsonb,
   "critical_warning"         jsonb,
   "unsafe_shutdowns"         jsonb,
   "media_errors"             jsonb,
@@ -50,12 +47,12 @@ CREATE TABLE IF NOT EXISTS "disk_daily_readings" (
   "smart_source"             text,
   "created_at"               timestamptz NOT NULL DEFAULT now()
 );
-
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "ddr_registry_date_idx"
   ON "disk_daily_readings"("registry_id", "collected_date");
-
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "ddr_device_date_idx"
   ON "disk_daily_readings"("device_id", "collected_date");
-
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "ddr_org_idx"
   ON "disk_daily_readings"("organization_id");
