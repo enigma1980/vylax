@@ -87,10 +87,14 @@ type batteryWaitStatus struct {
 // ─── Helpers de SetupAPI ──────────────────────────────────────────────────────
 
 var (
-	dllSetupAPI              = windows.NewLazySystemDLL("setupapi.dll")
+	dllSetupAPI = windows.NewLazySystemDLL("setupapi.dll")
+	// SetupDiGetClassDevsW: tiene variante W (segundo parámetro PCWSTR).
 	procSetupDiGetClassDevsW = dllSetupAPI.NewProc("SetupDiGetClassDevsW")
-	procSetupDiEnumDeviceInterfacesW = dllSetupAPI.NewProc("SetupDiEnumDeviceInterfacesW")
+	// SetupDiEnumDeviceInterfaces: sin sufijo W (no recibe cadenas).
+	procSetupDiEnumDeviceInterfaces = dllSetupAPI.NewProc("SetupDiEnumDeviceInterfaces")
+	// SetupDiGetDeviceInterfaceDetailW: tiene variante W (rellena ruta WCHAR).
 	procSetupDiGetDeviceInterfaceDetailW = dllSetupAPI.NewProc("SetupDiGetDeviceInterfaceDetailW")
+	// SetupDiDestroyDeviceInfoList: sin sufijo W (no recibe cadenas).
 	procSetupDiDestroyDeviceInfoList = dllSetupAPI.NewProc("SetupDiDestroyDeviceInfoList")
 )
 
@@ -166,6 +170,19 @@ func collectBatteries() report.BatteryCollection {
 // enumBatteryDevicePaths devuelve las rutas \\.\Battery0, \\.\Battery1, etc.
 // usando SetupAPI (igual que powercfg).
 func enumBatteryDevicePaths() ([]string, error) {
+	// Verificar que las funciones están disponibles antes de llamarlas;
+	// Find() devuelve error si la DLL no existe o si el nombre del proc es incorrecto.
+	for _, p := range []*windows.LazyProc{
+		procSetupDiGetClassDevsW,
+		procSetupDiEnumDeviceInterfaces,
+		procSetupDiGetDeviceInterfaceDetailW,
+		procSetupDiDestroyDeviceInfoList,
+	} {
+		if err := p.Find(); err != nil {
+			return nil, fmt.Errorf("setupapi.dll: %w", err)
+		}
+	}
+
 	guid, err := windows.GUIDFromString(guidBatteryClass)
 	if err != nil {
 		return nil, fmt.Errorf("GUID batería: %w", err)
@@ -187,7 +204,7 @@ func enumBatteryDevicePaths() ([]string, error) {
 		var ifaceData spDeviceInterfaceData
 		ifaceData.CbSize = uint32(unsafe.Sizeof(ifaceData))
 
-		r, _, _ := procSetupDiEnumDeviceInterfacesW.Call(
+		r, _, _ := procSetupDiEnumDeviceInterfaces.Call(
 			hDevInfo,
 			0,
 			uintptr(unsafe.Pointer(&guid)),
