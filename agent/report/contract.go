@@ -124,18 +124,30 @@ type BatteryCollection struct {
 	Items     []BatteryInfo `json:"items,omitempty"`
 }
 
+// MeasuredText es un texto medido con estado explícito (mismos estados que MeasuredValue).
+type MeasuredText struct {
+	Value  string `json:"value,omitempty"`
+	Status string `json:"status"`
+}
+
+func MeasuredTextOK(v string) MeasuredText     { return MeasuredText{Value: v, Status: "ok"} }
+func MeasuredTextStatus(s string) MeasuredText { return MeasuredText{Status: s} }
+
 // BatteryInfo contiene los datos de una batería individual.
 type BatteryInfo struct {
 	Name                  string        `json:"name"`
 	Manufacturer          string        `json:"manufacturer,omitempty"`
-	Chemistry             string        `json:"chemistry,omitempty"`
-	Serial                string        `json:"serial,omitempty"` // omitido si no hay identidad real
+	Chemistry             string        `json:"chemistry,omitempty"` // ASCII bruto del driver ("LION", "Li-I", "PbAc"...)
+	Serial                string        `json:"serial,omitempty"`    // omitido si es vacío o genérico
+	UniqueID              string        `json:"unique_id,omitempty"` // BatteryUniqueID; omitido si es vacío o genérico
+	IdentitySource        string        `json:"identity_source"`     // "serial"|"unique_id"|"none"
+	ManufactureDate       MeasuredText  `json:"manufacture_date"`    // YYYY-MM-DD
 	DesignCapacityMwh     MeasuredValue `json:"design_capacity_mwh"`
 	FullChargeCapacityMwh MeasuredValue `json:"full_charge_capacity_mwh"`
 	CycleCount            MeasuredValue `json:"cycle_count"`
 	VoltageNowMv          MeasuredValue `json:"voltage_now_mv"`
 	ChargingStatus        string        `json:"charging_status"` // "charging"|"discharging"|"ac"|"unknown"
-	Source                string        `json:"source"`          // "ioctl_battery"|"wmi_root_wmi"|"inaccessible"
+	Source                string        `json:"source"`          // "ioctl_battery"|"wmi_root_wmi"
 }
 
 // MeasuredValue es un entero medido con estado explícito.

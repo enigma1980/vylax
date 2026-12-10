@@ -1,20 +1,27 @@
 // Funciones de decisión pura para baterías — sin syscalls, sin build tag.
-// Separadas de battery_windows.go para permitir tests en cualquier plataforma.
 
 package collector
 
 import (
+	"fmt"
 	"strings"
+	"time"
+	"unicode/utf16"
 
 	"github.com/enigma1980/vylax/agent/report"
 )
 
-// cycleCountDecision aplica la regla: si design o full son inválidos → not_supported.
-// Si cycles=0 y full < 95% de design (batería gastada) → not_supported.
-// Si cycles=0 y full ≥ 95% de design (batería nueva) → ok con 0.
-// Si cycles > 0 → ok con el valor real.
+const batteryUnknownValue uint32 = 0xFFFFFFFF
+
+// cycleCountDecision: sin capacidades fiables → not_supported; ciclos=0 con
+// full < 95 % de design (batería gastada) → not_supported; ciclos=0 con
+// full ≥ 95 % → ok 0 (puede ser nueva); ciclos > 0 → ok.
+// Funciona igual con capacidades relativas: solo usa la proporción.
 func cycleCountDecision(cycles, design, full uint32) report.MeasuredValue {
-	if design == 0 || design == 0xFFFFFFFF || full == 0 || full == 0xFFFFFFFF {
+	if design == 0 || design == batteryUnknownValue || full == 0 || full == batteryUnknownValue {
+		return report.MeasuredValueStatus("not_supported")
+	}
+	if cycles == batteryUnknownValue {
 		return report.MeasuredValueStatus("not_supported")
 	}
 	if cycles == 0 {
@@ -26,10 +33,26 @@ func cycleCountDecision(cycles, design, full uint32) report.MeasuredValue {
 	return report.MeasuredValueOK(int(cycles))
 }
 
-// isGenericSerial devuelve true cuando el serial no identifica la batería.
+// capacityValue: capacidades relativas (BATTERY_CAPACITY_RELATIVE) no están en mWh.
+func capacityValue(v uint32, relative bool) report.MeasuredValue {
+	if relative || v == 0 || v == batteryUnknownValue {
+		return report.MeasuredValueStatus("not_supported")
+	}
+	return report.MeasuredValueOK(int(v))
+}
+
+func voltageValue(v uint32) report.MeasuredValue {
+	if v == 0 || v == batteryUnknownValue {
+		return report.MeasuredValueStatus("not_supported")
+	}
+	return report.MeasuredValueOK(int(v))
+}
+
+// isGenericSerial: vacío, "-", "N/A", "NONE" o solo ceros/espacios no identifican.
 func isGenericSerial(s string) bool {
 	s = strings.TrimSpace(s)
-	if s == "" || s == "-" || s == "N/A" || s == "NONE" || s == "0" {
+	switch strings.ToUpper(s) {
+	case "", "-", "N/A", "NA", "NONE", "UNKNOWN":
 		return true
 	}
 	for _, c := range s {
@@ -40,60 +63,105 @@ func isGenericSerial(s string) bool {
 	return true
 }
 
-// chargingStatus traduce el bitmask PowerState a cadena legible.
-// Constantes: batteryPowerOnLine=0x01, batteryDischarging=0x02, batteryCharging=0x04.
+// batteryIdentitySource elige la identidad física: serial real; si no,
+// BatteryUniqueID siempre que aporte algo más que fabricante y nombre
+// (Microsoft lo compone con fabricante + nombre + fecha + serial).
+func batteryIdentitySource(serial, uniqueID, name, manufacturer string) string {
+	if serial != "" {
+		return "serial"
+	}
+	if uniqueID == "" {
+		return "none"
+	}
+	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	u := norm(uniqueID)
+	for _, weak := range []string{norm(name), norm(manufacturer), norm(manufacturer + name), norm(name + manufacturer)} {
+		if u == weak {
+			return "none"
+		}
+	}
+	return "unique_id"
+}
+
+// chargingStatus: BATTERY_POWER_ON_LINE=0x1, BATTERY_DISCHARGING=0x2, BATTERY_CHARGING=0x4.
 func chargingStatus(ps uint32) string {
-	const (
-		psOnLine     uint32 = 0x00000001
-		psDischarging uint32 = 0x00000002
-		psCharging    uint32 = 0x00000004
-	)
 	switch {
-	case ps&psCharging != 0:
+	case ps&0x4 != 0:
 		return "charging"
-	case ps&psDischarging != 0:
+	case ps&0x2 != 0:
 		return "discharging"
-	case ps&psOnLine != 0:
+	case ps&0x1 != 0:
 		return "ac"
 	default:
 		return "unknown"
 	}
 }
 
-// chemistryName traduce los 4 bytes de Chemistry a cadena legible.
-func chemistryName(chem [4]byte) string {
-	// Chemistry es ASCII big-endian: chem[0]='L', chem[1]='I', chem[2]='o', chem[3]='n' → 0x4C496F6E
-	v := uint32(chem[0])<<24 | uint32(chem[1])<<16 | uint32(chem[2])<<8 | uint32(chem[3])
-	const (
-		chemNonRechargeable uint32 = 0x4E4F4E52
-		chemLeadAcid        uint32 = 0x4C494143
-		chemNickelCadmium   uint32 = 0x4E494364
-		chemNickelMH        uint32 = 0x4E694D48
-		chemLithiumIon      uint32 = 0x4C496F6E
-		chemThinLithium     uint32 = 0x4C495044
-		chemZincAir         uint32 = 0x5A6E4169
-		chemAlkalineMn      uint32 = 0x414C4B41
-	)
-	switch v {
-	case chemLithiumIon, chemThinLithium:
-		return "LIon"
-	case chemLeadAcid:
-		return "LeadAcid"
-	case chemNickelCadmium:
-		return "NiCd"
-	case chemNickelMH:
-		return "NiMH"
-	case chemNonRechargeable:
-		return "NonRechargeable"
-	case chemZincAir:
-		return "ZnAir"
-	case chemAlkalineMn:
-		return "Alkaline"
-	default:
-		s := strings.TrimRight(string(chem[:]), "\x00 ")
-		if s == "" {
-			return "unknown"
-		}
-		return s
+// chemistryString devuelve el ASCII bruto de BATTERY_INFORMATION.Chemistry
+// (no necesariamente terminado en cero). Bytes no imprimibles → "".
+func chemistryString(chem [4]byte) string {
+	b := chem[:]
+	if i := strings.IndexByte(string(b), 0); i >= 0 {
+		b = b[:i]
 	}
+	for _, c := range b {
+		if c < 0x20 || c > 0x7E {
+			return ""
+		}
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// chemistryFromUint32 convierte el uint32 de WMI a los 4 bytes en orden de memoria.
+func chemistryFromUint32(v uint32) [4]byte {
+	return [4]byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}
+}
+
+// devicePathFromDetail extrae DevicePath de un SP_DEVICE_INTERFACE_DETAIL_DATA_W:
+// cbSize ocupa los bytes 0-3 y DevicePath empieza en el byte 4 (índice uint16 2),
+// sin relleno, en 32 y 64 bits.
+func devicePathFromDetail(buf []uint16) string {
+	if len(buf) < 3 {
+		return ""
+	}
+	s := buf[2:]
+	for i, c := range s {
+		if c == 0 {
+			s = s[:i]
+			break
+		}
+	}
+	return string(utf16.Decode(s))
+}
+
+// manufactureDate valida BATTERY_MANUFACTURE_DATE (Day, Month binarios; Year USHORT).
+func manufactureDate(day, month byte, year uint16) report.MeasuredText {
+	return validDate(int(year), int(month), int(day))
+}
+
+// parseCIMDate interpreta el DATETIME de WMI ("yyyymmddHHMMSS.mmmmmmsUUU").
+func parseCIMDate(s string) report.MeasuredText {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return report.MeasuredTextStatus("not_supported")
+	}
+	var y, m, d int
+	if len(s) < 8 {
+		return report.MeasuredTextStatus("invalid")
+	}
+	if _, err := fmt.Sscanf(s[:8], "%4d%2d%2d", &y, &m, &d); err != nil {
+		return report.MeasuredTextStatus("invalid")
+	}
+	return validDate(y, m, d)
+}
+
+func validDate(y, m, d int) report.MeasuredText {
+	if y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 {
+		return report.MeasuredTextStatus("invalid")
+	}
+	t := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+	if t.Day() != d || int(t.Month()) != m {
+		return report.MeasuredTextStatus("invalid") // p.ej. 31 de febrero
+	}
+	return report.MeasuredTextOK(t.Format("2006-01-02"))
 }
