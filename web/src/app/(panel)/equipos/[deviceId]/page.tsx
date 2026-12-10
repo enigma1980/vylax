@@ -706,7 +706,7 @@ export default async function EquipoPage({
               .dk-chev { display: inline-block; transition: transform 0.15s; }
               details[open] .dk-chev { transform: rotate(90deg); }
             `}</style>
-            <div style={{ background: MIX.bg, border: `1px solid ${MIX.border}`, borderRadius: '12px', padding: '20px' }}>
+            <div style={card}>
               <h2 style={{ margin: '0 0 16px', fontSize: '16px', fontWeight: 600, color: MIX.text }}>Discos físicos</h2>
               {/* Cabecera de columnas */}
               <div style={{
