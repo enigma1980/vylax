@@ -51,6 +51,31 @@ function servicesState(autoNotRunning: { name: string; display_name: string }[] 
   };
 }
 
+function mv(value: number) { return { status: 'ok', value }; }
+
+function basicDisk(serial: string, model: string, type: string, opts: {
+  tempC?: number; wearPct?: number; hours?: number;
+} = {}) {
+  const { tempC = 36, wearPct = 5, hours = 4320 } = opts;
+  return {
+    serial, model, type, health: 'Healthy', predict_failure: false, smart_source: 'msft',
+    temperature_c: mv(tempC), wear_pct: mv(wearPct), power_on_hours: mv(hours),
+  };
+}
+
+function nvmeDisk(serial: string, model: string, opts: {
+  tempC?: number; wearPct?: number; hours?: number; spare?: number; source?: string;
+} = {}) {
+  const { tempC = 42, wearPct = 8, hours = 2100, spare = 100, source = 'nvme' } = opts;
+  return {
+    serial, nvme_model: model, model, type: 'NVMe', health: 'Healthy', predict_failure: false,
+    smart_source: source,
+    temperature_c: mv(tempC), wear_pct: mv(wearPct), power_on_hours: mv(hours),
+    available_spare: mv(spare), available_spare_threshold: mv(10),
+    critical_warning: mv(0), power_cycles: mv(Math.floor(hours / 200)), media_errors: mv(0),
+  };
+}
+
 async function main() {
   // ── Encontrar org Global-Link ───────────────────────────────────────────────
   const org = await db.query.organizations.findFirst({
@@ -140,6 +165,7 @@ async function main() {
         { name: 'SQLSERVERAGENT', display_name: 'SQL Server Agent' },
       ]),
       agentVersion: '1.0.0', agentMemBytes: mb(28),
+      physicalDisks: [basicDisk('S4EVNM0N1234A', 'Samsung SSD 870 EVO 1TB', 'SSD', { tempC: 44, wearPct: 72, hours: 26800 })],
     },
     // PC-RECEPCION: ok
     {
@@ -151,6 +177,7 @@ async function main() {
       windowsUpdate: wuState(10, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(22),
       loggedOnUser: 'CLINICA\\recepcion',
+      physicalDisks: [basicDisk('WD-WCC4N0432101', 'WDC WD10EZEX-08WN4A0', 'HDD', { tempC: 35, wearPct: 12, hours: 8640 })],
     },
     // PC-CONSULTA1: ok
     {
@@ -161,6 +188,7 @@ async function main() {
       network: networkState('192.168.1.22', 100),
       windowsUpdate: wuState(8, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
+      physicalDisks: [basicDisk('S4EVNM0N1234B', 'Samsung SSD 870 EVO 500GB', 'SSD', { tempC: 33, wearPct: 8, hours: 5760 })],
     },
     // PC-CONSULTA2: ok
     {
@@ -171,6 +199,7 @@ async function main() {
       network: networkState('192.168.1.23', 100),
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
+      physicalDisks: [basicDisk('S4EVNM0N1234C', 'Samsung SSD 870 EVO 500GB', 'SSD', { tempC: 31, wearPct: 6, hours: 4320 })],
     },
     // SRV-NORTE: actualizaciones 48d
     {
@@ -181,6 +210,10 @@ async function main() {
       network: networkState('192.168.2.10', 1000),
       windowsUpdate: wuState(48, 2),
       agentVersion: '1.0.0', agentMemBytes: mb(32),
+      physicalDisks: [
+        basicDisk('S5EVNG0N6543A', 'Samsung SSD 870 QVO 4TB', 'SSD', { tempC: 38, wearPct: 20, hours: 14400 }),
+        basicDisk('S5EVNG0N6543B', 'Samsung SSD 870 QVO 4TB', 'SSD', { tempC: 37, wearPct: 18, hours: 14400 }),
+      ],
     },
     // PC-NORTE1: ok
     {
@@ -191,6 +224,7 @@ async function main() {
       network: networkState('192.168.2.21', 100),
       windowsUpdate: wuState(12, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(18),
+      physicalDisks: [basicDisk('S4EVNM0N1234D', 'Samsung SSD 870 EVO 250GB', 'SSD', { tempC: 34, wearPct: 15, hours: 7200 })],
     },
   ];
 
@@ -203,12 +237,13 @@ async function main() {
       windowsUpdate: s.windowsUpdate, agentVersion: s.agentVersion, agentMemBytes: s.agentMemBytes,
       services: (s as { services?: string }).services ?? null,
       loggedOnUser: (s as { loggedOnUser?: string }).loggedOnUser ?? null,
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     // dailyReport
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: [{ model: 'Samsung 870 EVO 1TB', health: 'Healthy', predict_failure: false, type: 'SSD' }],
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
     // eventos recientes
@@ -246,6 +281,7 @@ async function main() {
       network: networkState('10.0.1.10', 1000),
       windowsUpdate: wuState(10, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(30),
+      physicalDisks: [basicDisk('S3R3NF0M2341A', 'Samsung SSD 860 EVO 1TB', 'SSD', { tempC: 36, wearPct: 22, hours: 11520 })],
     },
     // PC-ADMIN: ok
     {
@@ -257,6 +293,7 @@ async function main() {
       windowsUpdate: wuState(7, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(20),
       loggedOnUser: 'MARTI\\admin',
+      physicalDisks: [nvmeDisk('22280HVE3TRY', 'WDC PC SN730 SDBPNTY-512G', { tempC: 40, wearPct: 15, hours: 3840, spare: 100 })],
     },
     // PC-RECEP: disco al 93 %, sin reportar 4 días
     {
@@ -267,6 +304,7 @@ async function main() {
       network: networkState('10.0.1.22', 100),
       windowsUpdate: wuState(60, 8),
       agentVersion: '1.0.0', agentMemBytes: mb(18),
+      physicalDisks: [basicDisk('Z3015HXR', 'ST500DM002-1BD142', 'HDD', { tempC: 48, wearPct: 65, hours: 32400 })],
     },
     // LAPTOP-MARTI: batería
     {
@@ -278,6 +316,7 @@ async function main() {
       windowsUpdate: wuState(15, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(22),
       onBattery: true, loggedOnUser: 'MARTI\\jmarti',
+      physicalDisks: [nvmeDisk('S5GXNX0R7654B', 'Samsung SSD 980 Pro 1TB', { tempC: 43, wearPct: 12, hours: 2880, spare: 100 })],
     },
   ];
 
@@ -290,11 +329,12 @@ async function main() {
       windowsUpdate: s.windowsUpdate, agentVersion: s.agentVersion, agentMemBytes: s.agentMemBytes,
       loggedOnUser: (s as { loggedOnUser?: string }).loggedOnUser ?? null,
       onBattery:    (s as { onBattery?: boolean }).onBattery ?? null,
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: [{ model: 'WD Blue 500GB', health: 'Healthy', predict_failure: false, type: 'HDD' }],
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
     await db.insert(schema.agentEvents).values([
@@ -338,6 +378,7 @@ async function main() {
       network: networkState('172.16.0.10', 1000),
       windowsUpdate: wuState(20, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(35),
+      physicalDisks: [nvmeDisk('BTPY11480MRJ1P2DGN', 'INTEL SSDPEKNW512G8', { tempC: 38, wearPct: 30, hours: 17280, spare: 95, source: 'nvme_intel_rst' })],
     },
     // PC-OFICINA1: ok
     {
@@ -348,6 +389,7 @@ async function main() {
       network: networkState('172.16.0.21', 100),
       windowsUpdate: wuState(14, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(19),
+      physicalDisks: [basicDisk('WD-WCC4N0432102', 'WDC WD5000AAKX-003CA0', 'HDD', { tempC: 34, wearPct: 40, hours: 21600 })],
     },
     // PC-OFICINA2: ok
     {
@@ -358,6 +400,7 @@ async function main() {
       network: networkState('172.16.0.22', 100),
       windowsUpdate: wuState(14, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(19),
+      physicalDisks: [basicDisk('Z8A0XBFT', 'ST500LM021-1KJ152', 'SSD', { tempC: 33, wearPct: 18, hours: 9360 })],
     },
     // LAPTOP-VAL1
     {
@@ -368,6 +411,7 @@ async function main() {
       network: networkState('172.16.0.30', 100),
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
+      physicalDisks: [nvmeDisk('S5GXNX0R7654C', 'Samsung SSD 980 1TB', { tempC: 41, wearPct: 9, hours: 1920, spare: 100 })],
     },
     // LAPTOP-VAL2
     {
@@ -378,6 +422,7 @@ async function main() {
       network: networkState('172.16.0.31', 100),
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
+      physicalDisks: [nvmeDisk('210512H400DX', 'WDC PC SN750 WDS512G1X0E', { tempC: 39, wearPct: 11, hours: 2160, spare: 100 })],
     },
     // LAPTOP-VAL3
     {
@@ -388,6 +433,7 @@ async function main() {
       network: networkState('172.16.0.32', 100),
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
+      physicalDisks: [nvmeDisk('S5GXNX0R7654D', 'Samsung SSD 980 1TB', { tempC: 40, wearPct: 7, hours: 1440, spare: 100 })],
     },
   ];
 
@@ -398,11 +444,12 @@ async function main() {
       cpuAvgPct: s.cpuAvgPct ?? null, memoryUsedAvgPct: s.memoryUsedAvgPct ?? null, ramTotalBytes: s.ramTotalBytes,
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
       windowsUpdate: s.windowsUpdate, agentVersion: s.agentVersion, agentMemBytes: s.agentMemBytes,
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     await db.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
-      physicalDisks: [{ model: 'Samsung 870 EVO 500GB', health: 'Healthy', predict_failure: false, type: 'SSD' }],
+      physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
     // Todos los dispositivos tienen boot reciente; laptops además tienen shutdown

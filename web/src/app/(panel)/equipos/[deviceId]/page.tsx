@@ -5,7 +5,7 @@ import { getSession }                              from '@/lib/dal';
 import { getDevice, getDeviceMetrics, getClientsWithSites } from '@/lib/dashboard';
 import type { DeviceDetail, MetricPoint }            from '@/lib/dashboard';
 import { securityChecks, performanceChecks }         from '@/lib/device-checks';
-import { diskVerdict }                               from '@/lib/disk-verdict';
+import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, CW_BIT_TEXT } from '@/lib/disk-verdict';
 import type { DiskReading }                          from '@/lib/disk-verdict';
 import { BreadcrumbSetter }                          from './BreadcrumbSetter';
 import { PeriodSelect }                              from './PeriodSelect';
@@ -105,19 +105,70 @@ function fmtGbEs(bytes: number | null | undefined): string {
 
 type MV = { value?: number; status: string } | null | undefined;
 
-/** Renderiza un MeasuredValue con gestión de estados no ok */
+// compact=true: columna principal — muestra '—' para estados no ok, texto completo en tooltip
+// compact=false (defecto): texto completo visible (sección expandida)
 function fmtMV(
-  mv:     MV,
-  format: (v: number) => string,
+  mv:      MV,
+  format:  (v: number) => string,
+  compact  = false,
 ): { text: string; color: string; title?: string } {
-  if (mv == null)                     return { text: '\u2014',              color: MIX.sec };
-  if (mv.status === 'absent')         return { text: '\u2014',              color: MIX.sec };
-  if (mv.status === 'not_supported')  return { text: 'No disponible',  color: MIX.sec };
-  if (mv.status === 'inaccessible')   return { text: 'Sin acceso',     color: MIX.sec };
-  if (mv.status === 'invalid')        return { text: 'Dato no v\u00e1lido', color: MIX.sec, title: mv.value != null ? String(mv.value) : undefined };
+  if (mv == null || mv.status === 'absent') return { text: '\u2014', color: MIX.sec };
+  if (mv.status === 'not_supported')
+    return compact ? { text: '\u2014', color: MIX.sec, title: 'No disponible' }  : { text: 'No disponible',  color: MIX.sec };
+  if (mv.status === 'inaccessible')
+    return compact ? { text: '\u2014', color: MIX.sec, title: 'Sin acceso' }     : { text: 'Sin acceso',     color: MIX.sec };
+  if (mv.status === 'invalid') {
+    const hint = mv.value != null ? ` (${mv.value})` : '';
+    return compact ? { text: '\u2014', color: MIX.sec, title: `Dato no v\u00e1lido${hint}` } : { text: 'Dato no v\u00e1lido', color: MIX.sec };
+  }
   if (mv.status === 'ok' && mv.value != null) return { text: format(mv.value), color: MIX.text };
   return { text: '\u2014', color: MIX.sec };
 }
+
+function grpN(v: number, dec = 0): string {
+  return v.toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: true });
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  'nvme_intel_rst': 'NVMe (Intel RST)',
+  'intel rst':      'NVMe (Intel RST)',
+  'intel_rst':      'NVMe (Intel RST)',
+  'nvme':           'NVMe',
+  'msft':           'Windows (básico)',
+  'windows':        'Windows (básico)',
+  'wmi':            'Windows (básico)',
+};
+function smartSourceLabel(s: string): string {
+  return SOURCE_LABEL[s.toLowerCase().trim()] ?? s;
+}
+
+function fieldHighlightColor(
+  field: 'temperature_c' | 'wear_pct' | 'available_spare',
+  d: DiskReading,
+  level: string,
+): string {
+  const mv = d[field] as MV;
+  if (!mv || mv.status !== 'ok' || mv.value == null) return MIX.sec;
+  if (level === 'sano' || level === 'sin_datos') return MIX.text;
+  const v = mv.value;
+  if (field === 'temperature_c' && v >= TEMP_WATCH) return MIX.amber;
+  if (field === 'wear_pct') {
+    if (v >= WEAR_CHANGE) return MIX.red;
+    if (v >= WEAR_WATCH)  return MIX.amber;
+  }
+  if (field === 'available_spare') {
+    const thr = (d.available_spare_threshold as MV)?.status === 'ok'
+      ? (d.available_spare_threshold as MV)?.value ?? null : null;
+    if (thr !== null) {
+      if (v < thr)                 return MIX.red;
+      if (v <= thr + SPARE_MARGIN) return MIX.amber;
+    }
+  }
+  return MIX.text;
+}
+
+const DK_COLS = '20px 110px 1fr 72px 68px 80px 150px';
+
 function fmtMbEs(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '—';
   return Math.round(bytes / 1_048_576).toLocaleString('es-ES') + ' MB';
@@ -648,29 +699,28 @@ export default async function EquipoPage({
           </section>
         )}
 
-        {/* ── Discos físicos + Sistema y red ───────────────────────────────── */}
-        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '16px' }}>
-
-          {/* Discos físicos */}
-          {device.physicalDisks && device.physicalDisks.length > 0 && (
-            <div style={{ background: MIX.bg, border: `1px solid ${MIX.border}`, borderRadius: '12px', padding: '20px', minWidth: 0 }}>
+        {/* ── Discos físicos (ancho completo) ───────────────────────────────── */}
+        {device.physicalDisks && device.physicalDisks.length > 0 && (
+          <section>
+            <style>{`
+              .dk-chev { display: inline-block; transition: transform 0.15s; }
+              details[open] .dk-chev { transform: rotate(90deg); }
+            `}</style>
+            <div style={{ background: MIX.bg, border: `1px solid ${MIX.border}`, borderRadius: '12px', padding: '20px' }}>
               <h2 style={{ margin: '0 0 16px', fontSize: '16px', fontWeight: 600, color: MIX.text }}>Discos físicos</h2>
               {/* Cabecera de columnas */}
               <div style={{
-                display: 'grid',
-                gridTemplateColumns: '130px 1fr 72px 72px 72px 90px',
-                gap: '8px',
-                padding: '0 4px 8px',
-                fontSize: '11px', color: MIX.sec, fontWeight: 500,
-                borderBottom: `1px solid ${MIX.border}`,
-                marginBottom: '4px',
+                display: 'grid', gridTemplateColumns: DK_COLS, gap: '8px',
+                padding: '0 4px 8px', fontSize: '11px', color: MIX.sec, fontWeight: 500,
+                borderBottom: `1px solid ${MIX.border}`, marginBottom: '4px',
               }}>
-                <span>Veredicto</span><span>Modelo</span>
+                <span /><span>Veredicto</span><span>Modelo / Serial</span>
                 <span style={{ textAlign: 'right' }}>Temp.</span>
-                <span style={{ textAlign: 'right' }}>Uso</span>
+                <span style={{ textAlign: 'right' }}>Desgaste</span>
                 <span style={{ textAlign: 'right' }}>Horas</span>
                 <span style={{ textAlign: 'right' }}>Reservas</span>
-              </div>              <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {device.physicalDisks.map((d, i) => {
                   const diskKey   = d.serial ?? d.serial_windows ?? String(i);
                   const prevRead  = device.diskPrevReadings?.[diskKey] ?? null;
@@ -678,60 +728,65 @@ export default async function EquipoPage({
                   const vColor    = VERDICT_COLOR[verdict.level] ?? MIX.sec;
                   const vLabel    = VERDICT_LABEL[verdict.level] ?? verdict.level;
                   const isLast    = i === device.physicalDisks!.length - 1;
-                  const rowBorder = isLast ? undefined : `1px solid ${MIX.border}`;
-                  const model     = d.nvme_model ?? d.model ?? '—';
+                  const model     = d.nvme_model ?? d.model ?? '\u2014';
                   const serial    = d.serial ?? d.serial_windows ?? null;
 
-                  const tempR  = fmtMV(d.temperature_c,            v => `${v} °C`);
-                  const wearR  = fmtMV(d.wear_pct,                 v => `${Math.round(v)} %`);
-                  const hoursR = fmtMV(d.power_on_hours,           v => v.toLocaleString('es-ES') + ' h');
+                  const tempR  = fmtMV(d.temperature_c,            v => `${grpN(v)} °C`,                                 true);
+                  const wearR  = fmtMV(d.wear_pct,                 v => `${Math.round(v)} %`,                             true);
+                  const hoursR = fmtMV(d.power_on_hours,           v => `${grpN(v)} h`,                                   true);
                   const spareR = fmtMV(d.available_spare,          v => {
                     const thr = d.available_spare_threshold?.status === 'ok' && d.available_spare_threshold.value != null
-                      ? `/${d.available_spare_threshold.value} %`
-                      : ' %';
-                    return `${v}${thr}`;
-                  });
+                      ? d.available_spare_threshold.value : null;
+                    return `${Math.round(v)} %${thr !== null ? ` (mín. ${thr} %)` : ''}`;
+                  }, true);
+
+                  const tempColor  = fieldHighlightColor('temperature_c',   d, verdict.level);
+                  const wearColor  = fieldHighlightColor('wear_pct',        d, verdict.level);
+                  const spareColor = fieldHighlightColor('available_spare', d, verdict.level);
+
+                  const cyclesR  = fmtMV(d.power_cycles,          v => grpN(v));
+                  const shutR    = fmtMV(d.unsafe_shutdowns,      v => grpN(v));
+                  const errR     = fmtMV(d.media_errors,          v => grpN(v));
+                  const readR    = fmtMV(d.data_units_read_gb,    v => grpN(v, 1) + ' GB');
+                  const writtenR = fmtMV(d.data_units_written_gb, v => grpN(v, 1) + ' GB');
+
+                  const cwMv    = d.critical_warning as MV;
+                  const cwVal   = cwMv?.status === 'ok' && cwMv.value != null ? cwMv.value : null;
+                  const cwBits  = cwVal !== null ? CW_BIT_TEXT.filter(([b]) => (cwVal >> b) & 1).map(([, t]) => t) : null;
+                  const cwText  = cwBits === null
+                    ? (cwMv ? fmtMV(cwMv, String).text : '\u2014')
+                    : cwBits.length === 0 ? 'No'
+                    : cwBits.map(t => t.charAt(0).toUpperCase() + t.slice(1)).join('; ');
+                  const cwColor = cwBits !== null && cwBits.length > 0 ? MIX.red : MIX.text;
+
+                  const srcLabel = d.smart_source ? smartSourceLabel(d.smart_source as string) : null;
 
                   return (
-                    <details key={i} style={{ borderBottom: rowBorder }}>
+                    <details key={i} style={{ borderBottom: isLast ? undefined : `1px solid ${MIX.border}` }}>
                       <summary style={{
-                        display: 'grid',
-                        gridTemplateColumns: '130px 1fr 72px 72px 72px 90px',
-                        gap: '8px',
-                        padding: '12px 4px',
-                        cursor: 'pointer',
-                        listStyle: 'none',
-                        alignItems: 'center',
-                        fontSize: '13px',
-                        color: MIX.text,
+                        display: 'grid', gridTemplateColumns: DK_COLS, gap: '8px',
+                        padding: '12px 4px', cursor: 'pointer', listStyle: 'none',
+                        alignItems: 'start', fontSize: '13px', color: MIX.text,
                       }}>
+                        <span className="dk-chev" style={{ color: MIX.sec, fontSize: '10px', userSelect: 'none', marginTop: '3px' }}>&#9658;</span>
                         {/* Veredicto */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <span style={{
-                            display: 'inline-block', padding: '2px 8px', borderRadius: '999px',
-                            fontSize: '11px', fontWeight: 600,
-                            color: vColor, border: `1px solid ${vColor}`,
-                            width: 'fit-content',
-                          }}>{vLabel}</span>
+                          <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', fontSize: '11px', fontWeight: 600, color: vColor, border: `1px solid ${vColor}`, width: 'fit-content' }}>{vLabel}</span>
                           {verdict.reasons.length > 0 && (
                             <span style={{ fontSize: '10px', color: MIX.sec, lineHeight: 1.3 }}>
                               {verdict.reasons[0]}{verdict.reasons.length > 1 ? ` +${verdict.reasons.length - 1}` : ''}
                             </span>
                           )}
                         </div>
-                        {/* Modelo + serial */}
+                        {/* Modelo + serial (sin truncar) */}
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model}</div>
-                          {serial && <div style={{ fontSize: '11px', color: MIX.sec, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{serial}</div>}
+                          <div style={{ wordBreak: 'break-word' }}>{model}</div>
+                          {serial && <div style={{ fontSize: '11px', color: MIX.sec, wordBreak: 'break-word', marginTop: '1px' }}>{serial}</div>}
                         </div>
-                        {/* Temp */}
-                        <div style={{ textAlign: 'right', color: tempR.color }} title={tempR.title}>{tempR.text}</div>
-                        {/* Uso (wear) */}
-                        <div style={{ textAlign: 'right', color: wearR.color }} title={wearR.title}>{wearR.text}</div>
-                        {/* Horas */}
+                        <div style={{ textAlign: 'right', color: tempColor }} title={tempR.title}>{tempR.text}</div>
+                        <div style={{ textAlign: 'right', color: wearColor }} title={wearR.title}>{wearR.text}</div>
                         <div style={{ textAlign: 'right', color: hoursR.color }} title={hoursR.title}>{hoursR.text}</div>
-                        {/* Reservas */}
-                        <div style={{ textAlign: 'right', color: spareR.color }} title={spareR.title}>{spareR.text}</div>
+                        <div style={{ textAlign: 'right', color: spareColor }} title={spareR.title}>{spareR.text}</div>
                       </summary>
 
                       {/* ── Desplegable ───────────────────────────────── */}
@@ -740,39 +795,35 @@ export default async function EquipoPage({
                         display: 'grid', gridTemplateColumns: '1fr 1fr',
                         gap: '6px 24px', fontSize: '12px', color: MIX.sec,
                       }}>
-                        {(() => {
-                          const cyclesR   = fmtMV(d.power_cycles,           v => v.toLocaleString('es-ES'));
-                          const shutR     = fmtMV(d.unsafe_shutdowns,       v => v.toLocaleString('es-ES'));
-                          const errR      = fmtMV(d.media_errors,           v => v.toLocaleString('es-ES'));
-                          const readR     = fmtMV(d.data_units_read_gb,     v => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' GB');
-                          const writtenR  = fmtMV(d.data_units_written_gb,  v => v.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' GB');
-                          const cwR       = fmtMV(d.critical_warning,       v => String(v));
-                          const rows = [
-                            ['Ciclos de encendido', cyclesR],
-                            ['Apagados no seguros', shutR],
-                            ['Errores de medios',   errR],
-                            ['Leído',               readR],
-                            ['Escrito',             writtenR],
-                            ['Aviso crítico',       cwR],
-                          ] as const;
-                          return rows.map(([label, r]) => (
-                            <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                              <span>{label}</span>
-                              <span style={{ color: r.color }} title={r.title}>{r.text}</span>
-                            </div>
-                          ));
-                        })()}
-                        {d.smart_source && (
+                        {([
+                          ['Ciclos de encendido', cyclesR],
+                          ['Apagados no seguros', shutR],
+                          ['Errores de medios',   errR],
+                          ['Le\u00eddo',          readR],
+                          ['Escrito',             writtenR],
+                        ] as [string, ReturnType<typeof fmtMV>][]).map(([label, r]) => (
+                          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <span>{label}</span>
+                            <span style={{ color: r.color }} title={r.title}>{r.text}</span>
+                          </div>
+                        ))}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                          <span>Aviso cr\u00edtico NVMe</span>
+                          <span style={{ color: cwColor }}>{cwText}</span>
+                        </div>
+                        {srcLabel && (
                           <div style={{ gridColumn: '1/-1', display: 'flex', justifyContent: 'space-between', gap: '8px', borderTop: `1px solid ${MIX.border}`, paddingTop: '6px', marginTop: '2px' }}>
                             <span>Fuente</span>
-                            <span style={{ color: MIX.text }}>{d.smart_source}</span>
+                            <span style={{ color: MIX.text }}>{srcLabel}</span>
                           </div>
                         )}
-                        {verdict.reasons.length > 1 && (
+                        {verdict.reasons.length > 0 && (
                           <div style={{ gridColumn: '1/-1', borderTop: `1px solid ${MIX.border}`, paddingTop: '6px', marginTop: '2px' }}>
                             <div style={{ marginBottom: '4px', color: MIX.text }}>Motivos:</div>
                             <ul style={{ margin: 0, paddingLeft: '16px' }}>
-                              {verdict.reasons.map((r, j) => <li key={j}>{r}</li>)}
+                              {verdict.reasons.map((reason, j) => (
+                                <li key={j} style={{ color: vColor }}>{reason}</li>
+                              ))}
                             </ul>
                           </div>
                         )}
@@ -782,8 +833,11 @@ export default async function EquipoPage({
                 })}
               </div>
             </div>
-          )}
-          {/* Sistema y red */}
+          </section>
+        )}
+
+        {/* ── Sistema y red ─────────────────────────────────────────────────── */}
+        <section>
           <div style={card}>
             <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 600 }}>Sistema y red</h2>
             <dl style={{

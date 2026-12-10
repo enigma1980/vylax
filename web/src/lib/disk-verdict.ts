@@ -8,6 +8,15 @@ export const WEAR_WATCH   = 80;  // % → Vigilar
 export const TEMP_WATCH   = 70;  // °C → Vigilar
 export const SPARE_MARGIN = 10;  // puntos sobre el umbral para Vigilar
 
+// Bits del campo critical_warning (NVMe) ordenados de menor a mayor
+export const CW_BIT_TEXT: [number, string][] = [
+  [0, 'reservas por debajo del mínimo'],
+  [1, 'temperatura fuera de rango'],
+  [2, 'fiabilidad degradada'],
+  [3, 'disco en solo lectura'],
+  [4, 'fallo de la copia de seguridad de la memoria volátil'],
+];
+
 // ---------------------------------------------------------------------------
 // Tipos
 // ---------------------------------------------------------------------------
@@ -83,7 +92,8 @@ export function diskVerdict(
   // ── Reglas Cambiar ────────────────────────────────────────────────────────
   const critWarn = okVal(reading.critical_warning);
   if (critWarn !== null && critWarn !== 0) {
-    cambiar.push(`Aviso crítico activo (${critWarn})`);
+    const bits = CW_BIT_TEXT.filter(([b]) => (critWarn >> b) & 1).map(([, t]) => t);
+    cambiar.push(`El disco avisa: ${bits.length > 0 ? bits.join('; ') : String(critWarn)}`);
   }
 
   const spare      = okVal(reading.available_spare);

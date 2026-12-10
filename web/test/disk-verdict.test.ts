@@ -44,7 +44,7 @@ describe('diskVerdict — Cambiar', () => {
   test('critical_warning != 0 → cambiar', () => {
     const r = diskVerdict({ ...BASE, critical_warning: ok(1) });
     assert.equal(r.level, 'cambiar');
-    assert.ok(r.reasons.some(s => s.includes('crítico')));
+    assert.ok(r.reasons.some(s => s.includes('avisa')));
   });
 
   test('available_spare < threshold → cambiar', () => {
