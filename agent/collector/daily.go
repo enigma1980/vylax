@@ -26,6 +26,8 @@ func CollectDaily() report.Daily {
 			collectDiskHealth, nil),
 		WindowsUpdate: withTimeout("windows_update", 90*time.Second,
 			collectWindowsUpdate, report.WindowsUpdate{}),
+		Batteries: withTimeout("batteries", 15*time.Second,
+			collectBatteries, report.BatteryCollection{Status: "inaccessible"}),
 	}
 }
 

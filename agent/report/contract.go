@@ -107,13 +107,36 @@ type NetworkAdapter struct {
 // --- daily ---
 
 type Daily struct {
-	Type          string        `json:"type"`
-	CollectedAt   string        `json:"collected_at"`
-	PhysicalDisks []DiskHealth  `json:"physical_disks,omitempty"`
-	WindowsUpdate WindowsUpdate `json:"windows_update"`
+	Type          string            `json:"type"`
+	CollectedAt   string            `json:"collected_at"`
+	PhysicalDisks []DiskHealth      `json:"physical_disks,omitempty"`
+	WindowsUpdate WindowsUpdate     `json:"windows_update"`
+	Batteries     BatteryCollection `json:"batteries"`
 }
 
 func (Daily) reportType() {}
+
+// BatteryCollection agrupa el estado general y la lista de baterías.
+// Status: "ok" (hay baterías), "absent" (sobremesa sin batería),
+// "inaccessible" (error de lectura), "not_supported" (API no disponible).
+type BatteryCollection struct {
+	Status    string        `json:"status"`
+	Items     []BatteryInfo `json:"items,omitempty"`
+}
+
+// BatteryInfo contiene los datos de una batería individual.
+type BatteryInfo struct {
+	Name                  string        `json:"name"`
+	Manufacturer          string        `json:"manufacturer,omitempty"`
+	Chemistry             string        `json:"chemistry,omitempty"`
+	Serial                string        `json:"serial,omitempty"` // omitido si no hay identidad real
+	DesignCapacityMwh     MeasuredValue `json:"design_capacity_mwh"`
+	FullChargeCapacityMwh MeasuredValue `json:"full_charge_capacity_mwh"`
+	CycleCount            MeasuredValue `json:"cycle_count"`
+	VoltageNowMv          MeasuredValue `json:"voltage_now_mv"`
+	ChargingStatus        string        `json:"charging_status"` // "charging"|"discharging"|"ac"|"unknown"
+	Source                string        `json:"source"`          // "ioctl_battery"|"wmi_root_wmi"|"inaccessible"
+}
 
 // MeasuredValue es un entero medido con estado explícito.
 // Status debe estar siempre relleno; Value solo tiene sentido cuando Status == "ok".

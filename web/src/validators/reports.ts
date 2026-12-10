@@ -71,6 +71,19 @@ export const statusReportSchema = z.object({
   inventory_hash:     z.string().optional(),
 });
 
+const batteryInfoSchema = z.object({
+  name:                    z.string(),
+  manufacturer:            z.string().optional(),
+  chemistry:               z.string().optional(),
+  serial:                  z.string().optional(),
+  design_capacity_mwh:     measuredValueSchema.optional(),
+  full_charge_capacity_mwh: measuredValueSchema.optional(),
+  cycle_count:             measuredValueSchema.optional(),
+  voltage_now_mv:          measuredValueSchema.optional(),
+  charging_status:         z.string().optional(),
+  source:                  z.string().optional(),
+}).passthrough(); // tolera campos futuros sin rechazar el objeto
+
 export const dailyReportSchema = z.object({
   type:         z.literal('daily'),
   collected_at: z.string(),
@@ -92,12 +105,17 @@ export const dailyReportSchema = z.object({
     data_units_read_gb:        measuredValueSchema.optional(),
     data_units_written_gb:     measuredValueSchema.optional(),
     smart_source:              z.string().optional(),
-  })).optional(),
+  }).passthrough()).optional(),
   windows_update: z.object({
     last_installed_at: z.string().optional(),
     last_kb:           z.string().optional(),
   }).optional(),
-});
+  // Contrato v1.4: bloque de baterías (opcional para retrocompatibilidad con agentes v1.3)
+  batteries: z.object({
+    status: z.string(),
+    items:  z.array(batteryInfoSchema).optional(),
+  }).optional(),
+}).passthrough(); // un daily con campos desconocidos nunca se rechaza entero
 
 // inventory NO lleva collected_at; se usa sent_at del sobre como fecha
 export const inventoryReportSchema = z.object({
