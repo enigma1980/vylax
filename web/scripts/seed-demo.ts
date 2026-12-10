@@ -7,7 +7,7 @@
  */
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, or } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import { normalizeSerial, normalizeModel, normalizeMeasuredValue, isGenericSerial } from '../src/lib/disk-identity.js';
 
@@ -88,61 +88,73 @@ async function main() {
   }
   console.log('✔  Org:', org.name, org.id);
 
-  // ── Limpiar equipos pendientes de demo anteriores ─────────────────────────
-  const DEMO_PENDING = ['PC-NUEVO-RECEPCION', 'SRV-NUEVO-SERVIDOR'];
-  const existingPending = await db.select({ id: schema.devices.id })
-    .from(schema.devices)
-    .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, DEMO_PENDING)));
-  if (existingPending.length > 0) {
-    await db.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, existingPending.map(d => d.id)));
-    await db.delete(schema.devices).where(inArray(schema.devices.id, existingPending.map(d => d.id)));
-  }
+  await db.transaction(async (tx) => {
+  // ── Limpiar datos de demo anteriores (orden correcto de FKs) ─────────────
+  const DEMO_PENDING_HOSTNAMES = ['PC-NUEVO-RECEPCION', 'SRV-NUEVO-SERVIDOR'];
 
-  // ── Limpiar datos de demo anteriores ───────────────────────────────────────
-  const existing = await db
+  const existingPendingDevs = await tx.select({ id: schema.devices.id })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, DEMO_PENDING_HOSTNAMES)));
+
+  const existingClients = await tx
     .select({ id: schema.clients.id })
     .from(schema.clients)
     .where(and(eq(schema.clients.organizationId, org.id), inArray(schema.clients.name, DEMO_CLIENTS)));
 
-  if (existing.length > 0) {
-    const ids    = existing.map(c => c.id);
-    const devIds = (await db.select({ id: schema.devices.id }).from(schema.devices)
-      .where(inArray(schema.devices.clientId, ids))).map(d => d.id);
-    const siteIds = (await db.select({ id: schema.sites.id }).from(schema.sites)
-      .where(inArray(schema.sites.clientId, ids))).map(s => s.id);
+  const clientIds = existingClients.map(c => c.id);
 
-    if (devIds.length > 0) {
-      await db.delete(schema.metrics5min).where(inArray(schema.metrics5min.deviceId, devIds));
-      await db.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, devIds));
-      await db.delete(schema.agentEvents).where(inArray(schema.agentEvents.deviceId, devIds));
-      await db.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, devIds));
-      await db.delete(schema.devices).where(inArray(schema.devices.id, devIds));
-    }
-    if (siteIds.length > 0) {
-      await db.delete(schema.enrollmentTokens).where(inArray(schema.enrollmentTokens.siteId, siteIds));
-    }
-    await db.delete(schema.enrollmentTokens).where(inArray(schema.enrollmentTokens.clientId, ids));
-    if (siteIds.length > 0) await db.delete(schema.sites).where(inArray(schema.sites.id, siteIds));
-    await db.delete(schema.clients).where(inArray(schema.clients.id, ids));
-    console.log('🗑  Datos de demo anteriores eliminados.');
+  const clientDevRows = clientIds.length > 0
+    ? await tx.select({ id: schema.devices.id }).from(schema.devices).where(inArray(schema.devices.clientId, clientIds))
+    : [];
+
+  const devIds = [
+    ...existingPendingDevs.map(d => d.id),
+    ...clientDevRows.map(d => d.id),
+  ];
+
+  if (devIds.length > 0) {
+    // disk_daily_readings y physical_disk_registry van primero (FK → devices)
+    await tx.delete(schema.diskDailyReadings).where(inArray(schema.diskDailyReadings.deviceId, devIds));
+    await tx.delete(schema.physicalDiskRegistry).where(
+      or(
+        inArray(schema.physicalDiskRegistry.deviceId, devIds),
+        inArray(schema.physicalDiskRegistry.previousDeviceId, devIds),
+      ),
+    );
+    await tx.delete(schema.metrics5min).where(inArray(schema.metrics5min.deviceId, devIds));
+    await tx.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, devIds));
+    await tx.delete(schema.agentEvents).where(inArray(schema.agentEvents.deviceId, devIds));
+    await tx.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, devIds));
+    await tx.delete(schema.devices).where(inArray(schema.devices.id, devIds));
   }
 
+  if (clientIds.length > 0) {
+    const siteRows = await tx.select({ id: schema.sites.id }).from(schema.sites).where(inArray(schema.sites.clientId, clientIds));
+    const siteIds  = siteRows.map(s => s.id);
+    if (siteIds.length > 0) await tx.delete(schema.enrollmentTokens).where(inArray(schema.enrollmentTokens.siteId, siteIds));
+    await tx.delete(schema.enrollmentTokens).where(inArray(schema.enrollmentTokens.clientId, clientIds));
+    if (siteIds.length > 0) await tx.delete(schema.sites).where(inArray(schema.sites.id, siteIds));
+    await tx.delete(schema.clients).where(inArray(schema.clients.id, clientIds));
+  }
+
+  if (devIds.length > 0 || clientIds.length > 0) console.log('🗑  Datos de demo anteriores eliminados.');
+
   // ── Clínica Serra ──────────────────────────────────────────────────────────
-  const [serra] = await db.insert(schema.clients)
+  const [serra] = await tx.insert(schema.clients)
     .values({ organizationId: org.id, name: 'Clínica Serra' }).returning();
 
-  const [serraSede1] = await db.insert(schema.sites)
+  const [serraSede1] = await tx.insert(schema.sites)
     .values({ organizationId: org.id, clientId: serra.id, name: 'Sede Central' }).returning();
-  const [serraSede2] = await db.insert(schema.sites)
+  const [serraSede2] = await tx.insert(schema.sites)
     .values({ organizationId: org.id, clientId: serra.id, name: 'Clínica Norte' }).returning();
 
   // Token de alta para Clínica Serra
-  await db.insert(schema.enrollmentTokens).values({
+  await tx.insert(schema.enrollmentTokens).values({
     organizationId: org.id, clientId: serra.id,
     tokenHash: 'demo_hash_serra', tokenPrefix: 'vx_demo1', label: 'Alta inicial',
   });
 
-  const serraDevs = await db.insert(schema.devices).values([
+  const serraDevs = await tx.insert(schema.devices).values([
     { organizationId: org.id, clientId: serra.id, siteId: serraSede1.id, hostname: 'SRV-CLINICA',  status: 'active', deviceTypeHint: 'server', credentialHash: 'demo1', lastSeenAt: minsAgo(25), agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: serra.id, siteId: serraSede1.id, hostname: 'PC-RECEPCION', status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demo2', lastSeenAt: minsAgo(2),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: serra.id, siteId: serraSede1.id, hostname: 'PC-CONSULTA1', status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demo3', lastSeenAt: minsAgo(3),  agentVersion: '1.0.0' },
@@ -230,7 +242,7 @@ async function main() {
 
   for (let i = 0; i < serraDevs.length; i++) {
     const d = serraDevs[i]; const s = serraDcsData[i];
-    await db.insert(schema.deviceCurrentState).values({
+    await tx.insert(schema.deviceCurrentState).values({
       deviceId: d.id, organizationId: org.id,
       cpuAvgPct: s.cpuAvgPct, memoryUsedAvgPct: s.memoryUsedAvgPct, ramTotalBytes: s.ramTotalBytes,
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
@@ -241,30 +253,30 @@ async function main() {
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     // dailyReport
-    await db.insert(schema.dailyReports).values({
+    await tx.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
     // eventos recientes
-    await db.insert(schema.agentEvents).values([
+    await tx.insert(schema.agentEvents).values([
       { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(1), data: {} },
     ]);
   }
 
   // ── Despacho Martí ─────────────────────────────────────────────────────────
-  const [marti] = await db.insert(schema.clients)
+  const [marti] = await tx.insert(schema.clients)
     .values({ organizationId: org.id, name: 'Despacho Martí' }).returning();
 
-  const [martiSede] = await db.insert(schema.sites)
+  const [martiSede] = await tx.insert(schema.sites)
     .values({ organizationId: org.id, clientId: marti.id, name: 'Oficina Central' }).returning();
 
-  await db.insert(schema.enrollmentTokens).values({
+  await tx.insert(schema.enrollmentTokens).values({
     organizationId: org.id, clientId: marti.id, siteId: martiSede.id,
     tokenHash: 'demo_hash_marti', tokenPrefix: 'vx_demo2', label: 'Alta inicial',
   });
 
-  const martiDevs = await db.insert(schema.devices).values([
+  const martiDevs = await tx.insert(schema.devices).values([
     { organizationId: org.id, clientId: marti.id, siteId: martiSede.id, hostname: 'SRV-MARTI',    status: 'active', deviceTypeHint: 'server', credentialHash: 'demo7', lastSeenAt: minsAgo(8),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: marti.id, siteId: martiSede.id, hostname: 'PC-ADMIN',     status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demo8', lastSeenAt: minsAgo(6),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: marti.id, siteId: martiSede.id, hostname: 'PC-RECEP',     status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demo9', lastSeenAt: daysAgo(4),  agentVersion: '1.0.0' },
@@ -322,7 +334,7 @@ async function main() {
 
   for (let i = 0; i < martiDevs.length; i++) {
     const d = martiDevs[i]; const s = martiDcsData[i];
-    await db.insert(schema.deviceCurrentState).values({
+    await tx.insert(schema.deviceCurrentState).values({
       deviceId: d.id, organizationId: org.id,
       cpuAvgPct: s.cpuAvgPct ?? null, memoryUsedAvgPct: s.memoryUsedAvgPct ?? null, ramTotalBytes: s.ramTotalBytes,
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
@@ -332,34 +344,34 @@ async function main() {
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
-    await db.insert(schema.dailyReports).values({
+    await tx.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
-    await db.insert(schema.agentEvents).values([
+    await tx.insert(schema.agentEvents).values([
       { deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(2), data: {} },
     ]);
     if (d.deviceTypeHint === 'laptop') {
-      await db.insert(schema.agentEvents).values({
+      await tx.insert(schema.agentEvents).values({
         deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: { reason: 'normal_shutdown' },
       });
     }
   }
 
   // ── Transportes Vall ───────────────────────────────────────────────────────
-  const [vall] = await db.insert(schema.clients)
+  const [vall] = await tx.insert(schema.clients)
     .values({ organizationId: org.id, name: 'Transportes Vall' }).returning();
 
-  const [vallSede] = await db.insert(schema.sites)
+  const [vallSede] = await tx.insert(schema.sites)
     .values({ organizationId: org.id, clientId: vall.id, name: 'Sede Logística' }).returning();
 
-  await db.insert(schema.enrollmentTokens).values({
+  await tx.insert(schema.enrollmentTokens).values({
     organizationId: org.id, clientId: vall.id, siteId: vallSede.id,
     tokenHash: 'demo_hash_vall', tokenPrefix: 'vx_demo3', label: 'Alta inicial',
   });
 
-  const vallDevs = await db.insert(schema.devices).values([
+  const vallDevs = await tx.insert(schema.devices).values([
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'SRV-VALL',    status: 'active', deviceTypeHint: 'server', credentialHash: 'demoB', lastSeenAt: minsAgo(5),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'PC-OFICINA1', status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demoC', lastSeenAt: minsAgo(3),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'PC-OFICINA2', status: 'active', deviceTypeHint: 'pc',     credentialHash: 'demoD', lastSeenAt: minsAgo(4),  agentVersion: '1.0.0' },
@@ -439,7 +451,7 @@ async function main() {
 
   for (let i = 0; i < vallDevs.length; i++) {
     const d = vallDevs[i]; const s = vallDcsData[i];
-    await db.insert(schema.deviceCurrentState).values({
+    await tx.insert(schema.deviceCurrentState).values({
       deviceId: d.id, organizationId: org.id,
       cpuAvgPct: s.cpuAvgPct ?? null, memoryUsedAvgPct: s.memoryUsedAvgPct ?? null, ramTotalBytes: s.ramTotalBytes,
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
@@ -447,17 +459,17 @@ async function main() {
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
-    await db.insert(schema.dailyReports).values({
+    await tx.insert(schema.dailyReports).values({
       deviceId: d.id, organizationId: org.id, collectedAt: daysAgo(1),
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? [],
       windowsUpdate: s.windowsUpdate,
     });
     // Todos los dispositivos tienen boot reciente; laptops además tienen shutdown
-    await db.insert(schema.agentEvents).values({
+    await tx.insert(schema.agentEvents).values({
       deviceId: d.id, organizationId: org.id, eventType: 'system_boot', occurredAt: daysAgo(d.deviceTypeHint === 'laptop' ? 1 : 0.1), data: {},
     });
     if (d.deviceTypeHint === 'laptop') {
-      await db.insert(schema.agentEvents).values({
+      await tx.insert(schema.agentEvents).values({
         deviceId: d.id, organizationId: org.id, eventType: 'system_shutdown', occurredAt: d.lastSeenAt!, data: { reason: 'normal_shutdown' },
       });
     }
@@ -471,7 +483,7 @@ async function main() {
     for (const dev of activeDevs) {
       const periodStart = new Date(Date.now() - dayOffset * 86_400_000 - 5 * 60_000);
       const periodEnd   = new Date(periodStart.getTime() + 5 * 60_000);
-      await db.insert(schema.metrics5min).values({
+      await tx.insert(schema.metrics5min).values({
         deviceId: dev.id, organizationId: org.id,
         periodStart, periodEnd, samples: 5,
         cpuAvgPct: Math.random() * 30 + 5,
@@ -486,7 +498,7 @@ async function main() {
   const { createHash } = await import('node:crypto');
   function fakeHash(s: string) { return createHash('sha256').update(s).digest('hex'); }
 
-  const pendingDevs = await db.insert(schema.devices).values([
+  const pendingDevs = await tx.insert(schema.devices).values([
     {
       organizationId: org.id,
       hostname: 'PC-NUEVO-RECEPCION',
@@ -508,7 +520,7 @@ async function main() {
   ]).returning();
 
   for (const dev of pendingDevs) {
-    await db.insert(schema.deviceCurrentState).values({
+    await tx.insert(schema.deviceCurrentState).values({
       deviceId: dev.id, organizationId: org.id,
       osInfo: dev.deviceTypeHint === 'server'
         ? osInfoState('Windows Server 2022', '20348.2762', 'Dell Inc.')
@@ -523,17 +535,17 @@ async function main() {
   const SMART_HOSTNAMES = ['DEMO-SANO', 'DEMO-VIGILAR', 'DEMO-CAMBIAR', 'DEMO-SINDATOS'];
 
   // Limpiar equipos de demo SMART anteriores
-  const existingSmart = await db.select({ id: schema.devices.id })
+  const existingSmart = await tx.select({ id: schema.devices.id })
     .from(schema.devices)
     .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, SMART_HOSTNAMES)));
   if (existingSmart.length > 0) {
     const smartIds = existingSmart.map(d => d.id);
     // Limpiar lecturas y registros de disco anteriores
-    await db.delete(schema.diskDailyReadings).where(inArray(schema.diskDailyReadings.deviceId, smartIds));
-    await db.delete(schema.physicalDiskRegistry).where(inArray(schema.physicalDiskRegistry.deviceId, smartIds));
-    await db.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, smartIds));
-    await db.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, smartIds));
-    await db.delete(schema.devices).where(inArray(schema.devices.id, smartIds));
+    await tx.delete(schema.diskDailyReadings).where(inArray(schema.diskDailyReadings.deviceId, smartIds));
+    await tx.delete(schema.physicalDiskRegistry).where(inArray(schema.physicalDiskRegistry.deviceId, smartIds));
+    await tx.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, smartIds));
+    await tx.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, smartIds));
+    await tx.delete(schema.devices).where(inArray(schema.devices.id, smartIds));
     console.log('🗑  Equipos SMART demo anteriores eliminados.');
   }
 
@@ -615,7 +627,7 @@ async function main() {
   ];
 
   for (const { hostname, disk, label } of smartDiskData) {
-    const [dev] = await db.insert(schema.devices).values({
+    const [dev] = await tx.insert(schema.devices).values({
       organizationId: org.id,
       clientId: marti.id,
       siteId: martiSede.id,
@@ -628,7 +640,7 @@ async function main() {
     }).returning();
 
     const disks = [disk];
-    await db.insert(schema.deviceCurrentState).values({
+    await tx.insert(schema.deviceCurrentState).values({
       deviceId: dev.id, organizationId: org.id,
       physicalDisks: disks,
       cpuAvgPct: 20, memoryUsedAvgPct: 40, ramTotalBytes: gb(16),
@@ -641,7 +653,7 @@ async function main() {
 
     // daily_reports
     const collectedAt = daysAgo(1);
-    await db.insert(schema.dailyReports).values({
+    await tx.insert(schema.dailyReports).values({
       deviceId: dev.id, organizationId: org.id,
       collectedAt,
       physicalDisks: disks,
@@ -654,7 +666,7 @@ async function main() {
     const diskModel     = normalizeModel((disk as { nvme_model?: string }).nvme_model ?? null);
 
     if (diskSerial !== null || diskSerialWin !== null) {
-      const [reg] = await db.insert(schema.physicalDiskRegistry).values({
+      const [reg] = await tx.insert(schema.physicalDiskRegistry).values({
         organizationId: org.id,
         deviceId: dev.id,
         serial:        diskSerial,
@@ -665,7 +677,7 @@ async function main() {
       }).onConflictDoNothing().returning();
 
       if (reg) {
-        await db.insert(schema.diskDailyReadings).values({
+        await tx.insert(schema.diskDailyReadings).values({
           registryId:             reg.id,
           deviceId:               dev.id,
           organizationId:         org.id,
@@ -694,6 +706,9 @@ async function main() {
   console.log(`✔  Transportes Vall:  ${vallDevs.length} dispositivos (laptops apagadas normalmente, estado ok)`);
   console.log(`✔  Pendientes:        ${pendingDevs.length} equipos nuevos sin asignar`);
   console.log('\n✅  Datos de demo creados. Ejecuta npm run dev para ver el panel.');
+
+
+  }); // end transaction
 
   await sql.end();
 }
