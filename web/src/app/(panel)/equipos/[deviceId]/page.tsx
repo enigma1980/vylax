@@ -760,6 +760,12 @@ export default async function EquipoPage({
                   const cwColor = cwBits !== null && cwBits.length > 0 ? MIX.red : MIX.text;
 
                   const srcLabel = d.smart_source ? smartSourceLabel(d.smart_source as string) : null;
+                  const isNvme   = (srcLabel?.startsWith('NVMe') ?? false)
+                                || (d as { type?: string }).type === 'NVMe';
+
+                  const spareColR = isNvme
+                    ? spareR
+                    : { text: '—', color: MIX.sec, title: 'No aplica a este tipo de disco' };
 
                   return (
                     <details key={i} style={{ borderBottom: isLast ? undefined : `1px solid ${MIX.border}` }}>
@@ -786,7 +792,7 @@ export default async function EquipoPage({
                         <div style={{ textAlign: 'right', color: tempColor }} title={tempR.title}>{tempR.text}</div>
                         <div style={{ textAlign: 'right', color: wearColor }} title={wearR.title}>{wearR.text}</div>
                         <div style={{ textAlign: 'right', color: hoursR.color }} title={hoursR.title}>{hoursR.text}</div>
-                        <div style={{ textAlign: 'right', color: spareColor }} title={spareR.title}>{spareR.text}</div>
+                        <div style={{ textAlign: 'right', color: spareColR.color }} title={spareColR.title}>{spareColR.text}</div>
                       </summary>
 
                       {/* ── Desplegable ───────────────────────────────── */}
@@ -807,10 +813,12 @@ export default async function EquipoPage({
                             <span style={{ color: r.color }} title={r.title}>{r.text}</span>
                           </div>
                         ))}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                          <span>Aviso cr\u00edtico NVMe</span>
-                          <span style={{ color: cwColor }}>{cwText}</span>
-                        </div>
+                        {isNvme && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <span>Aviso cr\u00edtico NVMe</span>
+                            <span style={{ color: cwColor }}>{cwText}</span>
+                          </div>
+                        )}
                         {srcLabel && (
                           <div style={{ gridColumn: '1/-1', display: 'flex', justifyContent: 'space-between', gap: '8px', borderTop: `1px solid ${MIX.border}`, paddingTop: '6px', marginTop: '2px' }}>
                             <span>Fuente</span>

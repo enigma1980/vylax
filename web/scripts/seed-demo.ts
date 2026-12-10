@@ -594,7 +594,7 @@ async function main() {
     smart_source: 'Intel RST',
   };
 
-  // Disco Cambiar: wear 92 %, critical_warning 1
+  // Disco Cambiar: wear 92 %, critical_warning 4 (bit 2 = fiabilidad degradada)
   const diskCambiar = {
     serial: 'DEMO-SERIAL-CAMBIAR-01',
     serial_windows: '0000_0000_0100_DEMO_CAMB_0001',
@@ -605,7 +605,7 @@ async function main() {
     power_on_hours:            normalizeMeasuredValue('power_on_hours',            { value: 35000, status: 'ok' }),
     available_spare:           normalizeMeasuredValue('available_spare',           { value: 100, status: 'ok' }),
     available_spare_threshold: normalizeMeasuredValue('available_spare_threshold', { value: 10,  status: 'ok' }),
-    critical_warning:          normalizeMeasuredValue('critical_warning',          { value: 1,   status: 'ok' }),
+    critical_warning:          normalizeMeasuredValue('critical_warning',          { value: 4,   status: 'ok' }),
     media_errors:              normalizeMeasuredValue('media_errors',              { value: 0,   status: 'ok' }),
     smart_source: 'Intel RST',
   };
