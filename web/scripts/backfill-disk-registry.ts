@@ -187,7 +187,20 @@ async function main() {
       const model         = normalizeModel(d.nvme_model ?? d.model);
 
       if (serial === null && serialWindows === null) {
-        console.warn(`  ⚠  daily ${row.id}: disco sin serial válido — omitido del registro`);
+        // Determinar motivo exacto para diagnóstico
+        const rawSerial    = (d.serial    ?? null) as string | null;
+        const rawSerialWin = (d.serial_windows ?? null) as string | null;
+        let why: string;
+        if (rawSerial === null && rawSerialWin === null) {
+          why = 'campo ausente en payload';
+        } else if (rawSerial !== null && rawSerialWin !== null) {
+          why = `ambos genéricos (serial="${rawSerial?.slice(0,8) ?? ''}…", serial_windows="${rawSerialWin?.slice(0,8) ?? ''}…")`;
+        } else if (rawSerial !== null) {
+          why = `serial genérico ("${rawSerial.slice(0,8)}…"), serial_windows ausente`;
+        } else {
+          why = `serial ausente, serial_windows genérico ("${rawSerialWin!.slice(0,8)}…")`;
+        }
+        console.warn(`  ⚠  daily ${row.id.slice(0, 8)} | ${collectedDate}: disco ${skipped + 1} omitido — ${why}`);
         skipped++;
         continue;
       }
