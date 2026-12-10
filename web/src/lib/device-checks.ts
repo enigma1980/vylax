@@ -1,6 +1,6 @@
 import { isOsSupported } from './os-support';
-import { diskVerdict } from './disk-verdict.js';
-import type { DiskReading } from './disk-verdict.js';
+import { diskVerdict } from './disk-verdict';
+import type { DiskReading } from './disk-verdict';
 
 export type CheckStatus = 'ok' | 'warn' | 'crit' | 'no-data';
 

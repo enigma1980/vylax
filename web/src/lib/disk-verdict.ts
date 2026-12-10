@@ -1,4 +1,4 @@
-import type { MeasuredValue } from './disk-identity.js';
+import type { MeasuredValue } from './disk-identity';
 
 // ---------------------------------------------------------------------------
 // Umbrales (configurables en un único sitio)
