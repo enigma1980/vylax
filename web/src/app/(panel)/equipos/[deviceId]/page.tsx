@@ -119,7 +119,7 @@ function fmtMV(
     return compact ? { text: '\u2014', color: MIX.sec, title: 'Sin acceso' }     : { text: 'Sin acceso',     color: MIX.sec };
   if (mv.status === 'invalid') {
     const hint = mv.value != null ? ` (${mv.value})` : '';
-    return compact ? { text: '\u2014', color: MIX.sec, title: `Dato no v\u00e1lido${hint}` } : { text: 'Dato no v\u00e1lido', color: MIX.sec };
+    return compact ? { text: '\u2014', color: MIX.sec, title: `Dato no válido${hint}` } : { text: 'Dato no válido', color: MIX.sec };
   }
   if (mv.status === 'ok' && mv.value != null) return { text: format(mv.value), color: MIX.text };
   return { text: '\u2014', color: MIX.sec };
@@ -805,7 +805,7 @@ export default async function EquipoPage({
                           ['Ciclos de encendido', cyclesR],
                           ['Apagados no seguros', shutR],
                           ['Errores de medios',   errR],
-                          ['Le\u00eddo',          readR],
+                          ['Leído',          readR],
                           ['Escrito',             writtenR],
                         ] as [string, ReturnType<typeof fmtMV>][]).map(([label, r]) => (
                           <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
@@ -815,7 +815,7 @@ export default async function EquipoPage({
                         ))}
                         {isNvme && (
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                            <span>Aviso cr\u00edtico NVMe</span>
+                            <span>Aviso crítico NVMe</span>
                             <span style={{ color: cwColor }}>{cwText}</span>
                           </div>
                         )}
