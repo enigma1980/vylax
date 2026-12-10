@@ -90,11 +90,14 @@ async function main() {
 
   await db.transaction(async (tx) => {
   // ── Limpiar datos de demo anteriores (orden correcto de FKs) ─────────────
-  const DEMO_PENDING_HOSTNAMES = ['PC-NUEVO-RECEPCION', 'SRV-NUEVO-SERVIDOR'];
-
-  const existingPendingDevs = await tx.select({ id: schema.devices.id })
-    .from(schema.devices)
-    .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, DEMO_PENDING_HOSTNAMES)));
+  // Todos los hostnames de demo conocidos (cubre estado roto: clientes borrados pero equipos no)
+  const DEMO_ALL_HOSTNAMES = [
+    'SRV-CLINICA', 'PC-RECEPCION', 'PC-CONSULTA1', 'PC-CONSULTA2', 'SRV-NORTE', 'PC-NORTE1',
+    'SRV-MARTI', 'PC-ADMIN', 'PC-RECEP', 'LAPTOP-MARTI',
+    'DEMO-SANO', 'DEMO-VIGILAR', 'DEMO-CAMBIAR', 'DEMO-SINDATOS',
+    'SRV-VALL', 'PC-OFICINA1', 'PC-OFICINA2', 'LAPTOP-VAL1', 'LAPTOP-VAL2', 'LAPTOP-VAL3',
+    'PC-NUEVO-RECEPCION', 'SRV-NUEVO-SERVIDOR',
+  ];
 
   const existingClients = await tx
     .select({ id: schema.clients.id })
@@ -107,10 +110,15 @@ async function main() {
     ? await tx.select({ id: schema.devices.id }).from(schema.devices).where(inArray(schema.devices.clientId, clientIds))
     : [];
 
-  const devIds = [
-    ...existingPendingDevs.map(d => d.id),
+  // También por hostname para recuperar equipos huérfanos de ejecuciones incompletas
+  const hostnameDevRows = await tx.select({ id: schema.devices.id })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, DEMO_ALL_HOSTNAMES)));
+
+  const devIds = [...new Set([
     ...clientDevRows.map(d => d.id),
-  ];
+    ...hostnameDevRows.map(d => d.id),
+  ])];
 
   if (devIds.length > 0) {
     // disk_daily_readings y physical_disk_registry van primero (FK → devices)
