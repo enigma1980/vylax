@@ -358,6 +358,64 @@ export const agentEvents = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Registro de discos físicos (identidad longitudinal)
+// ---------------------------------------------------------------------------
+export const physicalDiskRegistry = pgTable(
+  'physical_disk_registry',
+  {
+    id:               uuid('id').primaryKey().defaultRandom(),
+    organizationId:   uuid('organization_id').notNull().references(() => organizations.id),
+    deviceId:         uuid('device_id').references(() => devices.id),
+    previousDeviceId: uuid('previous_device_id').references(() => devices.id),
+    serial:           text('serial'),           // serial real normalizado; null si genérico
+    serialWindows:    text('serial_windows'),   // serial_windows WMI; null si genérico
+    model:            text('model'),
+    firstSeenAt:      tstz('first_seen_at').notNull(),
+    lastSeenAt:       tstz('last_seen_at').notNull(),
+    replacedAt:       tstz('replaced_at'),
+    createdAt:        tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('pdr_device_idx').on(t.deviceId),
+    index('pdr_org_idx').on(t.organizationId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Lecturas diarias por disco físico
+// ---------------------------------------------------------------------------
+export const diskDailyReadings = pgTable(
+  'disk_daily_readings',
+  {
+    id:                     uuid('id').primaryKey().defaultRandom(),
+    registryId:             uuid('registry_id').notNull().references(() => physicalDiskRegistry.id),
+    deviceId:               uuid('device_id').notNull().references(() => devices.id),
+    organizationId:         uuid('organization_id').notNull().references(() => organizations.id),
+    collectedDate:          date('collected_date').notNull(), // 'YYYY-MM-DD' UTC
+    health:                 text('health'),
+    predictFailure:         boolean('predict_failure'),
+    temperatureC:           jsonb('temperature_c'),
+    wearPct:                jsonb('wear_pct'),
+    powerOnHours:           jsonb('power_on_hours'),
+    powerCycles:            jsonb('power_cycles'),
+    availableSpare:         jsonb('available_spare'),
+    availableSpareThreshold:jsonb('available_spare_threshold'),
+    criticalWarning:        jsonb('critical_warning'),
+    unsafeShutdowns:        jsonb('unsafe_shutdowns'),
+    mediaErrors:            jsonb('media_errors'),
+    dataUnitsReadGb:        jsonb('data_units_read_gb'),
+    dataUnitsWrittenGb:     jsonb('data_units_written_gb'),
+    smartSource:            text('smart_source'),
+    createdAt:              tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('ddr_registry_date_idx').on(t.registryId, t.collectedDate),
+    index('ddr_device_date_idx').on(t.deviceId, t.collectedDate),
+    index('ddr_org_idx').on(t.organizationId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Hallazgos — reservado para Guaitiq Probe V3
 // ---------------------------------------------------------------------------
 export const findings = pgTable(

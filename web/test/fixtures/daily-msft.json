@@ -1,0 +1,36 @@
+{
+  "schema_version": 12,
+  "agent_version": "1.0.0",
+  "sent_at": "2026-11-20T09:00:00Z",
+  "reports": [
+    {
+      "type": "daily",
+      "collected_at": "2026-11-20T09:00:00Z",
+      "physical_disks": [
+        {
+          "serial": "MSFT-TEST-SERIAL-01",
+          "serial_windows": "MSFT_WIN_SERIAL_01",
+          "nvme_model": "WDC PC SN730 SDBPNTY-512G",
+          "health": "Healthy",
+          "predict_failure": false,
+          "temperature_c": { "status": "not_supported" },
+          "wear_pct": { "status": "not_supported" },
+          "power_on_hours": { "status": "inaccessible" },
+          "power_cycles": { "status": "inaccessible" },
+          "available_spare": { "status": "not_supported" },
+          "available_spare_threshold": { "status": "not_supported" },
+          "critical_warning": { "status": "not_supported" },
+          "unsafe_shutdowns": { "status": "inaccessible" },
+          "media_errors": { "status": "not_supported" },
+          "data_units_read_gb": { "status": "not_supported" },
+          "data_units_written_gb": { "status": "not_supported" },
+          "smart_source": "MSFT"
+        }
+      ],
+      "windows_update": {
+        "last_installed_at": "2026-10-01T10:00:00Z",
+        "last_kb": "KB5031455"
+      }
+    }
+  ]
+}

@@ -9,6 +9,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { eq, and, inArray } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
+import { normalizeSerial, normalizeModel, normalizeMeasuredValue, isGenericSerial } from '../src/lib/disk-identity.js';
 
 const sql = postgres(process.env.DATABASE_URL!);
 const db  = drizzle(sql, { schema });
@@ -468,6 +469,177 @@ async function main() {
       network: networkState(dev.publicIp!, 1000),
       updatedAt: new Date(),
     });
+  }
+
+  // ── 4 equipos de demostración SMART ───────────────────────────────────────
+  // Se añaden a Despacho Martí (1ª sede)
+  const SMART_HOSTNAMES = ['DEMO-SANO', 'DEMO-VIGILAR', 'DEMO-CAMBIAR', 'DEMO-SINDATOS'];
+
+  // Limpiar equipos de demo SMART anteriores
+  const existingSmart = await db.select({ id: schema.devices.id })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.organizationId, org.id), inArray(schema.devices.hostname, SMART_HOSTNAMES)));
+  if (existingSmart.length > 0) {
+    const smartIds = existingSmart.map(d => d.id);
+    // Limpiar lecturas y registros de disco anteriores
+    await db.delete(schema.diskDailyReadings).where(inArray(schema.diskDailyReadings.deviceId, smartIds));
+    await db.delete(schema.physicalDiskRegistry).where(inArray(schema.physicalDiskRegistry.deviceId, smartIds));
+    await db.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, smartIds));
+    await db.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, smartIds));
+    await db.delete(schema.devices).where(inArray(schema.devices.id, smartIds));
+    console.log('🗑  Equipos SMART demo anteriores eliminados.');
+  }
+
+  // Disco sano: Intel RST, wear 12 %, temp 38 °C, spare 100 %, sin errores
+  const diskSano = {
+    serial: 'DEMO-SERIAL-SANO-01',
+    serial_windows: '0000_0000_0100_DEMO_SANO_0001',
+    nvme_model: 'INTEL SSDPEKNW512G8',
+    health: 'Healthy', predict_failure: false,
+    temperature_c:             normalizeMeasuredValue('temperature_c',             { value: 38,  status: 'ok' }),
+    wear_pct:                  normalizeMeasuredValue('wear_pct',                  { value: 12,  status: 'ok' }),
+    power_on_hours:            normalizeMeasuredValue('power_on_hours',            { value: 4320, status: 'ok' }),
+    power_cycles:              normalizeMeasuredValue('power_cycles',              { value: 850, status: 'ok' }),
+    available_spare:           normalizeMeasuredValue('available_spare',           { value: 100, status: 'ok' }),
+    available_spare_threshold: normalizeMeasuredValue('available_spare_threshold', { value: 10,  status: 'ok' }),
+    critical_warning:          normalizeMeasuredValue('critical_warning',          { value: 0,   status: 'ok' }),
+    unsafe_shutdowns:          normalizeMeasuredValue('unsafe_shutdowns',          { value: 3,   status: 'ok' }),
+    media_errors:              normalizeMeasuredValue('media_errors',              { value: 0,   status: 'ok' }),
+    data_units_read_gb:        normalizeMeasuredValue('data_units_read_gb',        { value: 2048, status: 'ok' }),
+    data_units_written_gb:     normalizeMeasuredValue('data_units_written_gb',     { value: 1024, status: 'ok' }),
+    smart_source: 'Intel RST',
+  };
+
+  // Disco Vigilar: wear 83 %, temp 72 °C
+  const diskVigilar = {
+    serial: 'DEMO-SERIAL-VIGILAR-01',
+    serial_windows: '0000_0000_0100_DEMO_VIGI_0001',
+    nvme_model: 'Samsung SSD 980 Pro 1TB',
+    health: 'Healthy', predict_failure: false,
+    temperature_c:             normalizeMeasuredValue('temperature_c',             { value: 72, status: 'ok' }),
+    wear_pct:                  normalizeMeasuredValue('wear_pct',                  { value: 83, status: 'ok' }),
+    power_on_hours:            normalizeMeasuredValue('power_on_hours',            { value: 18000, status: 'ok' }),
+    power_cycles:              normalizeMeasuredValue('power_cycles',              { value: 2100, status: 'ok' }),
+    available_spare:           normalizeMeasuredValue('available_spare',           { value: 100, status: 'ok' }),
+    available_spare_threshold: normalizeMeasuredValue('available_spare_threshold', { value: 10,  status: 'ok' }),
+    critical_warning:          normalizeMeasuredValue('critical_warning',          { value: 0,   status: 'ok' }),
+    media_errors:              normalizeMeasuredValue('media_errors',              { value: 0,   status: 'ok' }),
+    smart_source: 'Intel RST',
+  };
+
+  // Disco Cambiar: wear 92 %, critical_warning 1
+  const diskCambiar = {
+    serial: 'DEMO-SERIAL-CAMBIAR-01',
+    serial_windows: '0000_0000_0100_DEMO_CAMB_0001',
+    nvme_model: 'WDC PC SN730 SDBPNTY-512G',
+    health: 'Healthy', predict_failure: false,
+    temperature_c:             normalizeMeasuredValue('temperature_c',             { value: 65, status: 'ok' }),
+    wear_pct:                  normalizeMeasuredValue('wear_pct',                  { value: 92, status: 'ok' }),
+    power_on_hours:            normalizeMeasuredValue('power_on_hours',            { value: 35000, status: 'ok' }),
+    available_spare:           normalizeMeasuredValue('available_spare',           { value: 100, status: 'ok' }),
+    available_spare_threshold: normalizeMeasuredValue('available_spare_threshold', { value: 10,  status: 'ok' }),
+    critical_warning:          normalizeMeasuredValue('critical_warning',          { value: 1,   status: 'ok' }),
+    media_errors:              normalizeMeasuredValue('media_errors',              { value: 0,   status: 'ok' }),
+    smart_source: 'Intel RST',
+  };
+
+  // Disco Sin datos: MSFT, todos not_supported / inaccessible
+  const diskSinDatos = {
+    serial: 'DEMO-SERIAL-SINDAT-01',
+    serial_windows: 'DEMO_WIN_SINDAT_01',
+    nvme_model: 'WDC PC SN730',
+    health: 'Healthy', predict_failure: false,
+    temperature_c:             { status: 'not_supported' },
+    wear_pct:                  { status: 'not_supported' },
+    power_on_hours:            { status: 'inaccessible' },
+    power_cycles:              { status: 'inaccessible' },
+    available_spare:           { status: 'not_supported' },
+    available_spare_threshold: { status: 'not_supported' },
+    critical_warning:          { status: 'not_supported' },
+    media_errors:              { status: 'not_supported' },
+    smart_source: 'MSFT',
+  };
+
+  const smartDiskData = [
+    { hostname: 'DEMO-SANO',     disk: diskSano,     label: 'Sano'               },
+    { hostname: 'DEMO-VIGILAR',  disk: diskVigilar,  label: 'Vigilar'            },
+    { hostname: 'DEMO-CAMBIAR',  disk: diskCambiar,  label: 'Cambiar'            },
+    { hostname: 'DEMO-SINDATOS', disk: diskSinDatos, label: 'Sin datos suficientes' },
+  ];
+
+  for (const { hostname, disk, label } of smartDiskData) {
+    const [dev] = await db.insert(schema.devices).values({
+      organizationId: org.id,
+      clientId: marti.id,
+      siteId: martiSede.id,
+      hostname,
+      status: 'active',
+      deviceTypeHint: 'pc',
+      credentialHash: `demo-smart-${hostname.toLowerCase()}`,
+      lastSeenAt: minsAgo(10),
+      agentVersion: '1.0.0',
+    }).returning();
+
+    const disks = JSON.stringify([disk]);
+    await db.insert(schema.deviceCurrentState).values({
+      deviceId: dev.id, organizationId: org.id,
+      physicalDisks: disks,
+      cpuAvgPct: 20, memoryUsedAvgPct: 40, ramTotalBytes: gb(16),
+      osInfo: JSON.stringify(osInfoState('Windows 11 Pro', '22631.4602')),
+      antivirus: JSON.stringify(avState('Windows Defender', true, true)),
+      windowsUpdate: JSON.stringify(wuState(5, 0)),
+      agentVersion: '1.0.0', agentMemBytes: mb(20),
+      lastDailyAt: daysAgo(1), updatedAt: new Date(),
+    });
+
+    // daily_reports
+    const collectedAt = daysAgo(1);
+    await db.insert(schema.dailyReports).values({
+      deviceId: dev.id, organizationId: org.id,
+      collectedAt,
+      physicalDisks: disks,
+      windowsUpdate: JSON.stringify(wuState(5, 0)),
+    }).onConflictDoNothing();
+
+    // physical_disk_registry + disk_daily_readings
+    const diskSerial    = normalizeSerial(disk.serial ?? null);
+    const diskSerialWin = isGenericSerial(disk.serial_windows) ? null : disk.serial_windows ?? null;
+    const diskModel     = normalizeModel((disk as { nvme_model?: string }).nvme_model ?? null);
+
+    if (diskSerial !== null || diskSerialWin !== null) {
+      const [reg] = await db.insert(schema.physicalDiskRegistry).values({
+        organizationId: org.id,
+        deviceId: dev.id,
+        serial:        diskSerial,
+        serialWindows: diskSerialWin,
+        model:         diskModel,
+        firstSeenAt:   collectedAt,
+        lastSeenAt:    collectedAt,
+      }).onConflictDoNothing().returning();
+
+      if (reg) {
+        await db.insert(schema.diskDailyReadings).values({
+          registryId:             reg.id,
+          deviceId:               dev.id,
+          organizationId:         org.id,
+          collectedDate:          collectedAt.toISOString().slice(0, 10),
+          health:                 (disk as { health?: string }).health ?? null,
+          predictFailure:         (disk as { predict_failure?: boolean }).predict_failure ?? null,
+          temperatureC:           (disk as { temperature_c?: unknown }).temperature_c   ?? null,
+          wearPct:                (disk as { wear_pct?: unknown }).wear_pct             ?? null,
+          powerOnHours:           (disk as { power_on_hours?: unknown }).power_on_hours ?? null,
+          powerCycles:            (disk as { power_cycles?: unknown }).power_cycles     ?? null,
+          availableSpare:         (disk as { available_spare?: unknown }).available_spare ?? null,
+          availableSpareThreshold:(disk as { available_spare_threshold?: unknown }).available_spare_threshold ?? null,
+          criticalWarning:        (disk as { critical_warning?: unknown }).critical_warning ?? null,
+          unsafeShutdowns:        (disk as { unsafe_shutdowns?: unknown }).unsafe_shutdowns ?? null,
+          mediaErrors:            (disk as { media_errors?: unknown }).media_errors     ?? null,
+          smartSource:            (disk as { smart_source?: string }).smart_source      ?? null,
+        }).onConflictDoNothing();
+      }
+    }
+
+    console.log(`✔  ${hostname}: disco ${label}`);
   }
 
   console.log(`✔  Clínica Serra:     ${serraDevs.length} dispositivos (SRV-CLINICA: AV+discos críticos; SRV-NORTE: actualizaciones 48d)`);

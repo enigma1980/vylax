@@ -1,0 +1,36 @@
+{
+  "schema_version": 12,
+  "agent_version": "1.0.0",
+  "sent_at": "2026-11-20T08:00:00Z",
+  "reports": [
+    {
+      "type": "daily",
+      "collected_at": "2026-11-20T08:00:00Z",
+      "physical_disks": [
+        {
+          "serial": "TEST-SERIAL-RST-01",
+          "serial_windows": "0000_0000_0100_1234_5678_9ABC_DEF0_1234",
+          "nvme_model": "INTEL SSDPEKNW512G8",
+          "health": "Healthy",
+          "predict_failure": false,
+          "temperature_c": { "value": 38, "status": "ok" },
+          "wear_pct": { "value": 12, "status": "ok" },
+          "power_on_hours": { "value": 4320, "status": "ok" },
+          "power_cycles": { "value": 850, "status": "ok" },
+          "available_spare": { "value": 100, "status": "ok" },
+          "available_spare_threshold": { "value": 10, "status": "ok" },
+          "critical_warning": { "value": 0, "status": "ok" },
+          "unsafe_shutdowns": { "value": 3, "status": "ok" },
+          "media_errors": { "value": 0, "status": "ok" },
+          "data_units_read_gb": { "value": 2048, "status": "ok" },
+          "data_units_written_gb": { "value": 1024, "status": "ok" },
+          "smart_source": "Intel RST"
+        }
+      ],
+      "windows_update": {
+        "last_installed_at": "2026-11-15T10:00:00Z",
+        "last_kb": "KB5033375"
+      }
+    }
+  ]
+}

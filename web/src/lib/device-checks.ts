@@ -1,4 +1,6 @@
 import { isOsSupported } from './os-support';
+import { diskVerdict } from './disk-verdict.js';
+import type { DiskReading } from './disk-verdict.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'crit' | 'no-data';
 
@@ -110,12 +112,18 @@ function checkVolumes(volumes: unknown): CheckDetail[] {
     });
 }
 
-/** PhysicalDisks: [{ health, predict_failure }] — OK si health==='Healthy' && !predict_failure */
+/** PhysicalDisks: usa diskVerdict para evaluar el peor disco */
 function checkSmart(physicalDisks: unknown): CheckDetail | null {
   if (!Array.isArray(physicalDisks) || physicalDisks.length === 0) return null;
-  const allOk = (physicalDisks as Array<{ health?: string; predict_failure?: boolean }>)
-    .every(d => (d.health === 'Healthy' || d.health === 'OK') && !d.predict_failure);
-  return { label: 'Salud de discos (SMART)', failLabel: 'Fallo SMART', status: allOk ? 'ok' : 'crit' };
+  let worst: CheckStatus = 'ok';
+  for (const d of physicalDisks as DiskReading[]) {
+    const v = diskVerdict(d);
+    if (v.level === 'cambiar')    { worst = 'crit'; break; }
+    if (v.level === 'vigilar')    worst = worst === 'crit' ? 'crit' : 'warn';
+    if (v.level === 'sin_datos')  worst = worst === 'crit' ? 'crit' : 'warn';
+  }
+  const failLabel = worst === 'crit' ? 'Fallo SMART' : worst === 'warn' ? 'SMART con avisos' : 'SMART OK';
+  return { label: 'Salud de discos (SMART)', failLabel, status: worst };
 }
 
 export function performanceChecks(

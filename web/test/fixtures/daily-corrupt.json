@@ -1,0 +1,26 @@
+{
+  "schema_version": 12,
+  "agent_version": "1.0.0",
+  "sent_at": "2026-11-20T10:00:00Z",
+  "reports": [
+    {
+      "type": "daily",
+      "collected_at": "2026-11-20T10:00:00Z",
+      "physical_disks": [
+        {
+          "serial": "CORRUPT-TEST-01",
+          "serial_windows": "CORRUPT_WIN_01",
+          "nvme_model": "Test Corrupt Disk",
+          "health": "Healthy",
+          "predict_failure": false,
+          "temperature_c": { "value": 9999, "status": "ok" },
+          "wear_pct": { "value": -1, "status": "ok" },
+          "power_on_hours": { "value": 500, "status": "ok" },
+          "critical_warning": { "value": 0, "status": "GARBAGE" },
+          "media_errors": { "value": 0, "status": "ok" },
+          "smart_source": "test"
+        }
+      ]
+    }
+  ]
+}

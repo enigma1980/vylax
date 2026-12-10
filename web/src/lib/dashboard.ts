@@ -1,5 +1,5 @@
 import { db } from '@/db';
-import { devices, deviceCurrentState, clients, sites, metrics5min, agentEvents, inventorySnapshots } from '@/db/schema';
+import { devices, deviceCurrentState, clients, sites, metrics5min, agentEvents, inventorySnapshots, diskDailyReadings, physicalDiskRegistry } from '@/db/schema';
 import { eq, and, ne, count, isNotNull, sql, inArray, desc, gte } from 'drizzle-orm';
 import {
   classifyDevice,
@@ -452,12 +452,14 @@ export interface DeviceDetail {
   antivirus:        Array<{ product: string; enabled: boolean; up_to_date: boolean }> | null;
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
   physicalDisks:    Array<{
-    model?: string; type?: string; serial?: string; serial_windows?: string;
-    health: string; predict_failure: boolean;
+    model?: string; serial?: string; serial_windows?: string; nvme_model?: string;
+    health?: string; predict_failure?: boolean;
     temperature_c?: { value?: number; status: string };
     wear_pct?: { value?: number; status: string };
     power_on_hours?: { value?: number; status: string };
+    power_cycles?: { value?: number; status: string };
     available_spare?: { value?: number; status: string };
+    available_spare_threshold?: { value?: number; status: string };
     critical_warning?: { value?: number; status: string };
     unsafe_shutdowns?: { value?: number; status: string };
     media_errors?: { value?: number; status: string };
@@ -465,6 +467,10 @@ export interface DeviceDetail {
     data_units_written_gb?: { value?: number; status: string };
     smart_source?: string;
   }> | null;
+  /** Penúltima lectura de disk_daily_readings por disco (clave: serial o serial_windows) */
+  diskPrevReadings: Record<string, {
+    media_errors?: { value?: number; status: string } | null;
+  }>;
   loggedOnUser:     string | null;
   agentMemBytes:    number | null;
   agentCpuPct:      number | null;
@@ -550,6 +556,27 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
     .orderBy(desc(agentEvents.occurredAt))
     .limit(20);
 
+  // Penúltima lectura de cada disco (para detectar errores en aumento)
+  // Se toman las 2 últimas fechas y se devuelve la más antigua como "prev"
+  const diskPrevRows = await db.execute<{
+    registry_id: string; serial: string | null; serial_windows: string | null;
+    media_errors: unknown;
+  }>(sql`
+    SELECT r.id AS registry_id, r.serial, r.serial_windows, d.media_errors
+    FROM disk_daily_readings d
+    JOIN physical_disk_registry r ON r.id = d.registry_id
+    WHERE d.device_id       = ${deviceId}
+      AND d.organization_id = ${orgId}
+      AND d.collected_date = (
+        SELECT DISTINCT collected_date
+        FROM disk_daily_readings
+        WHERE device_id       = ${deviceId}
+          AND organization_id = ${orgId}
+        ORDER BY collected_date DESC
+        LIMIT 1 OFFSET 1
+      )
+  `);
+
   // Cliente y sede
   const [clientRow, siteRow] = await Promise.all([
     r.clientId
@@ -564,6 +591,13 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
   const latestEvent = evRows[0]?.eventType ?? null;
   const status      = classifyDevice(r.lastSeenAt, effType, latestEvent);
   const inv         = invRow[0] ?? null;
+
+  // Construir mapa de lecturas previas indexado por serial (o serial_windows como fallback)
+  const diskPrevReadings: DeviceDetail['diskPrevReadings'] = {};
+  for (const pr of diskPrevRows as Array<{ registry_id: string; serial: string | null; serial_windows: string | null; media_errors: unknown }>) {
+    const key = pr.serial ?? pr.serial_windows ?? pr.registry_id;
+    diskPrevReadings[key] = { media_errors: pr.media_errors as { value?: number; status: string } | null };
+  }
 
   return {
     id:               r.id,
@@ -587,6 +621,7 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
     antivirus:        r.antivirus as DeviceDetail['antivirus'],
     windowsUpdate:    r.windowsUpdate as DeviceDetail['windowsUpdate'],
     physicalDisks:    r.physicalDisks as DeviceDetail['physicalDisks'],
+    diskPrevReadings,
     loggedOnUser:     r.loggedOnUser ?? null,
     agentMemBytes:    r.agentMemBytes ?? null,
     agentCpuPct:      r.agentCpuPct ?? null,
