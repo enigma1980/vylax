@@ -6,7 +6,10 @@
  * Windows Server usa siempre la tabla Enterprise (solo existe esa edición).
  *
  * Build menor (p.ej. 19045.6466) → se extrae solo la parte antes del punto.
- * Build o edición desconocidos → conservador: no soportado.
+ * Build o edición desconocidos → sin datos de soporte (no "SO sin soporte").
+ *
+ * Fuente: learn.microsoft.com/windows/release-health/windows11-release-information
+ * Comprobado: 2026-12-11
  */
 
 // Fin de soporte para ediciones Pro / Home
@@ -22,7 +25,8 @@ const EOL_PRO: Record<string, Date> = {
   '22621': new Date('2024-10-08'), // 22H2
   '22631': new Date('2025-11-11'), // 23H2
   '26100': new Date('2026-10-13'), // 24H2
-  // 25H2 (~26200) y 26H2 (26300): fechas de fin de soporte pendientes de publicación oficial
+  '26200': new Date('2027-10-12'), // 25H2
+  '26300': new Date('2028-10-10'), // 26H2
 };
 
 // Fin de soporte para ediciones Enterprise / Education y Windows Server
@@ -37,8 +41,9 @@ const EOL_ENT: Record<string, Date> = {
   '22000': new Date('2024-10-08'), // 21H2
   '22621': new Date('2025-10-14'), // 22H2
   '22631': new Date('2026-11-10'), // 23H2
-  '26100': new Date('2028-10-10'), // 24H2
-  // 25H2 (~26200) y 26H2 (26300): fechas de fin de soporte pendientes de publicación oficial
+  '26100': new Date('2027-10-12'), // 24H2  ← 36 meses desde oct-2024
+  '26200': new Date('2028-10-10'), // 25H2
+  '26300': new Date('2029-10-09'), // 26H2
   // Windows Server
   '14393': new Date('2027-01-12'), // Server 2016
   '17763': new Date('2029-01-09'), // Server 2019

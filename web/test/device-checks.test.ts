@@ -25,7 +25,7 @@ describe('os-support', () => {
     assert.equal(isOsSupported('19045', null, NOW), false);
   });
 
-  it('W11 24H2 Enterprise (26100) SÍ está soportado (EOL oct 2028)', () => {
+  it('W11 24H2 Enterprise (26100) SÍ está soportado (EOL oct 2027)', () => {
     assert.equal(isOsSupported('26100', 'Windows 11 Enterprise', NOW), true);
   });
 
@@ -56,10 +56,10 @@ describe('os-support', () => {
     assert.equal(d!.toISOString().slice(0, 10), '2025-10-14');
   });
 
-  it('getEolDate con W11 24H2 Enterprise devuelve oct 2028', () => {
+  it('getEolDate con W11 24H2 Enterprise devuelve oct 2027', () => {
     const d = getEolDate('26100', 'Windows 11 Enterprise');
     assert.ok(d instanceof Date);
-    assert.equal(d!.toISOString().slice(0, 10), '2028-10-10');
+    assert.equal(d!.toISOString().slice(0, 10), '2027-10-12');
   });
 
   it('getEolDate con W11 24H2 Pro devuelve oct 2026', () => {
@@ -79,6 +79,20 @@ describe('os-support', () => {
 
   it('Server build sin nombre también encuentra EOL (fallback a tabla Enterprise)', () => {
     assert.equal(isOsSupported('20348', null, NOW), true);
+  });
+
+  it('W11 25H2 Pro (26200) SÍ está soportado (EOL 2027-10-12, después de hoy)', () => {
+    assert.equal(isOsSupported('26200', 'Windows 11 Pro', NOW), true);
+  });
+
+  it('W11 26H2 Home (26300) SÍ está soportado (EOL 2028-10-10, después de hoy)', () => {
+    assert.equal(isOsSupported('26300', 'Windows 11 Home', NOW), true);
+  });
+
+  it('getEolDate con W11 26H2 Enterprise devuelve 2029-10-09', () => {
+    const d = getEolDate('26300', 'Windows 11 Enterprise');
+    assert.ok(d instanceof Date);
+    assert.equal(d!.toISOString().slice(0, 10), '2029-10-09');
   });
 });
 
@@ -150,7 +164,7 @@ describe('securityChecks', () => {
 
   const AV_OK   = [{ product: 'Windows Defender', enabled: true,  up_to_date: true }];
   const AV_FAIL = [{ product: 'Windows Defender', enabled: true,  up_to_date: false }];
-  const OS_OK   = { build: '26100', name: 'Windows 11 Enterprise' }; // soportado (Enterprise EOL oct 2028)
+  const OS_OK   = { build: '26100', name: 'Windows 11 Enterprise' }; // soportado (Enterprise EOL oct 2027)
   const OS_OLD  = { build: '19045', name: 'Windows 10 Pro' };       // no soportado
   const WU_OK   = { last_installed_at: RECENT_UPDATE };
   const WU_OLD  = { last_installed_at: OLD_UPDATE };
@@ -196,10 +210,10 @@ describe('securityChecks', () => {
     assert.equal(r.details[2].status, 'no-data');
   });
 
-  it('Windows 10 Home build 26300 → "Windows 11 Home" corregido por checkOs (soportado si EOL > NOW)', () => {
-    // build 26300 no tiene EOL en la tabla → no-data (sin datos de soporte)
+  it('Windows 10 Home build 26300 → corregido a "Windows 11 Home" y EOL 2028-10-10 → ok', () => {
+    // build 26300 = 26H2, Home/Pro EOL 2028-10-10 > NOW (2026-11-24) → soportado
     const r = securityChecks({ antivirus: AV_OK, windowsUpdate: WU_OK, osInfo: { build: '26300.9974', name: 'Windows 10 Home', installation_type: 'Client' } }, NOW);
-    assert.equal(r.details[2].status, 'no-data');
+    assert.equal(r.details[2].status, 'ok');
   });
 });
 
