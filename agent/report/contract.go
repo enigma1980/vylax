@@ -174,8 +174,9 @@ type DiskHealth struct {
 	Serial        string `json:"serial"`                    // número de serie real del dispositivo
 	SerialWindows string `json:"serial_windows,omitempty"`  // identificador Windows secundario (MSFT_PhysicalDisk)
 	NvmeModel     string `json:"nvme_model,omitempty"`      // modelo real de IDENTIFY CONTROLLER (NVMe)
-	Model         string `json:"model,omitempty"`           // modelo real (SATA/USB, de STORAGE_DEVICE_DESCRIPTOR)
-	Bus           string `json:"bus,omitempty"`             // "sata" | "usb_sat" | "nvme" | ...
+	Model         string `json:"model,omitempty"`           // modelo real (ATA IDENTIFY DEVICE; si falla, el de Windows)
+	Firmware      string `json:"firmware,omitempty"`        // firmware de ATA IDENTIFY DEVICE
+	Bus           string `json:"bus,omitempty"`             // "sata" | "sata_raid" | "usb_sat" | "usb_prolific" | "usb" | "nvme" | ...
 	Health             string `json:"health"`
 	PredictFailure     bool   `json:"predict_failure"`
 	PredictFailureAttr string `json:"predict_failure_attr,omitempty"` // atributo que disparó predict_failure

@@ -15,6 +15,7 @@ import {
 } from '@/db/schema';
 import { eq, sql, desc, and, inArray, ne } from 'drizzle-orm';
 import { authenticateDevice } from '@/lib/device-auth';
+import { isUsbBus } from '@/lib/disk-verdict';
 import { publicIpOrNull, getClientIp } from '@/lib/net-utils';
 import {
   reportEnvelopeSchema,
@@ -489,7 +490,7 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
   // Los discos USB externos se excluyen: pueden conectarse y desconectarse libremente
   // sin generar eventos de sustitución falsos.
   for (const d of normalizedDisks) {
-    if (d.bus === 'usb' || d.bus === 'usb_sat') continue;
+    if (isUsbBus(d.bus)) continue;
 
     const serial       = normalizeSerial(d.serial);
     const serialWindows = isGenericSerial(d.serial_windows) ? null : d.serial_windows?.trim() ?? null;

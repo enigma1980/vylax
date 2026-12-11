@@ -5,20 +5,41 @@ package collector
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/enigma1980/vylax/agent/report"
 	"github.com/yusufpapurcu/wmi"
+	"golang.org/x/sys/windows"
 )
 
-// DiagSmart imprime diagnóstico detallado de lectura SMART ATA (SATA y USB SAT).
-func DiagSmart() {
-	const (
-		busTypeSATAD = uint16(7)
-		busTypeUSBD  = uint16(15)
-	)
+type diagSmartDisk struct {
+	Device         string                `json:"device"`
+	WindowsSerial  string                `json:"windows_serial"`
+	WindowsBusType uint16                `json:"windows_bus_type"`
+	AdapterBusType uint16                `json:"adapter_bus_type"`
+	WindowsVendor  string                `json:"windows_vendor"`
+	WindowsProduct string                `json:"windows_product"`
+	ProlificBridge bool                  `json:"prolific_bridge"`
+	Method         string                `json:"method"`
+	Bus            string                `json:"bus"`
+	IdentifyOK     bool                  `json:"identify_ok"`
+	Serial         string                `json:"serial"`
+	SerialWindows  string                `json:"serial_windows"`
+	Model          string                `json:"model"`
+	Firmware       string                `json:"firmware"`
+	PredictFailure bool                  `json:"predict_failure"`
+	PredictAttr    string                `json:"predict_failure_attr,omitempty"`
+	Attributes     []report.ATAAttribute `json:"attributes"`
+	Attempts       []ataAttempt          `json:"attempts"`
+}
 
-	fmt.Println("=== Diagnóstico SMART ATA (SATA / USB SAT) ===")
+// DiagSmart imprime el diagnóstico de lectura SMART ATA de todos los discos no NVMe.
+func DiagSmart() {
+	// Los mensajes de error de Windows vienen en UTF-8: la consola debe interpretarlos así.
+	_ = windows.SetConsoleOutputCP(65001)
+
+	fmt.Println("=== Diagnostico SMART ATA (discos no NVMe) ===")
 	fmt.Println()
 
 	var disks []msftPhysicalDisk
@@ -31,104 +52,102 @@ func DiagSmart() {
 
 	fmt.Printf("Discos encontrados: %d\n", len(disks))
 	for _, d := range disks {
-		fmt.Printf("  DeviceId=%-3s Serial=%-24s BusType=%d (%s)\n",
+		fmt.Printf("  PhysicalDrive%-3s Serial=%-24s BusType=%d (%s)\n",
 			d.DeviceId, strings.TrimSpace(d.SerialNumber), d.BusType, busTypeName(d.BusType))
 	}
 	fmt.Println()
 
+	results := []diagSmartDisk{}
 	for _, d := range disks {
-		if d.BusType != busTypeSATAD && d.BusType != busTypeUSBD {
-			continue
-		}
 		if d.DeviceId == "" {
 			continue
 		}
-
-		fmt.Printf("── PhysicalDrive%s (bus=%s) ──────────────────────────────\n",
-			d.DeviceId, busTypeName(d.BusType))
-
-		var fields ataSmartFields
-		var model string
-		var err error
-
-		if d.BusType == busTypeSATAD {
-			fields, model, err = ReadATASMARTDirect(d.DeviceId)
-			fmt.Printf("  Método: SMART_RCV_DRIVE_DATA (nativo SATA)\n")
-		} else {
-			fields, model, err = ReadATASMARTUSB(d.DeviceId)
-			fmt.Printf("  Método: ATA PASS-THROUGH (USB SAT)\n")
-		}
-
-		if err != nil {
-			fmt.Printf("  ERROR: %v\n\n", err)
+		if !ataEligibleBus(d.BusType) {
+			fmt.Printf("-- PhysicalDrive%s: BusType=%d (%s), no se prueba ATA\n\n",
+				d.DeviceId, d.BusType, busTypeName(d.BusType))
 			continue
 		}
 
-		fmt.Printf("  Modelo:         %s\n", model)
-		fmt.Printf("  PredictFailure: %v", fields.PredictFailure)
-		if fields.PredictFailureAttr != "" {
-			fmt.Printf(" (%s)", fields.PredictFailureAttr)
+		winSerial := strings.TrimSpace(d.SerialNumber)
+		res := readATA(d.DeviceId, d.BusType, winSerial, true)
+		serial, serialWin, model, fw := resolveATAIdentity(winSerial, res.Product, res.Identity, res.IdentityOK, res.Prolific)
+		bus := busTypeName(d.BusType)
+		if res.Method != "" {
+			bus = ataBusLabel(res.Method, d.BusType, res.AdapterBus)
 		}
-		fmt.Println()
 
-		printMV("  Temperatura", fields.Temperature)
-		printMV("  Horas encendido", fields.PowerOnHours)
-		printMV("  Ciclos de encendido", fields.PowerCycles)
-		printMV("  Vida restante E7 (%)", fields.HealthPct)
-		printMV("  Datos escritos F1 (GB)", fields.DataWrittenGB)
-		printMV("  Datos leídos  F2 (GB)", fields.DataReadGB)
-		printMV("  Sect. reasignados 05", fields.ReallocatedSectors)
-		printMV("  Eventos reasig.  C4", fields.ReallocatedEvents)
-		printMV("  Sect. pendientes C5", fields.PendingSectors)
-		printMV("  Sect. incorreg.  C6", fields.UncorrectableSectors)
-		printMV("  Errores CRC      C7", fields.CRCErrors)
+		r := diagSmartDisk{
+			Device: "PhysicalDrive" + d.DeviceId, WindowsSerial: winSerial,
+			WindowsBusType: d.BusType, AdapterBusType: res.AdapterBus,
+			WindowsVendor: res.Vendor, WindowsProduct: res.Product, ProlificBridge: res.Prolific,
+			Method: res.Method, Bus: bus, IdentifyOK: res.IdentityOK,
+			Serial: serial, SerialWindows: serialWin, Model: model, Firmware: fw,
+			PredictFailure: res.Fields.PredictFailure, PredictAttr: res.Fields.PredictFailureAttr,
+			Attributes: res.Fields.Attributes, Attempts: res.Attempts,
+		}
+		if r.Attributes == nil {
+			r.Attributes = []report.ATAAttribute{}
+		}
+		results = append(results, r)
 
-		fmt.Printf("\n  Atributos SMART (%d):\n", len(fields.Attributes))
-		fmt.Printf("  %-4s %-6s %-6s %-6s %-6s %-14s %-s\n",
-			"ID", "Cur", "Worst", "Thres", "Fallo", "Raw (hex)", "Nombre")
+		fmt.Printf("-- PhysicalDrive%s ------------------------------------------\n", d.DeviceId)
+		fmt.Printf("  Windows:  serial=%q vendor=%q producto=%q BusType=%d (%s) adaptador=%d (%s)\n",
+			winSerial, res.Vendor, res.Product, d.BusType, busTypeName(d.BusType),
+			res.AdapterBus, busTypeName(res.AdapterBus))
+		if res.Prolific {
+			fmt.Println("  Puente Prolific detectado por los identificadores de Windows")
+		}
+		fmt.Println("  Intentos:")
+		for _, a := range res.Attempts {
+			st := "OK   "
+			if !a.OK {
+				st = "FALLO"
+			}
+			fmt.Printf("    [%s] %-17s %-16s %s\n", st, a.Method, a.Step, a.Error)
+		}
+		if res.Method == "" {
+			fmt.Printf("  Resultado: ningun metodo devolvio datos SMART validos (acceso denegado=%v)\n\n", res.AccessDenied)
+			continue
+		}
+		fmt.Printf("  Metodo:   %s  ->  bus=%s\n", res.Method, bus)
+		fmt.Printf("  Identidad: serial=%q serial_windows=%q modelo=%q firmware=%q (IDENTIFY ok=%v)\n",
+			serial, serialWin, model, fw, res.IdentityOK)
+		fmt.Printf("  PredictFailure: %v %s\n", res.Fields.PredictFailure, res.Fields.PredictFailureAttr)
+		printMV("Temperatura (C)", res.Fields.Temperature)
+		printMV("Horas encendido", res.Fields.PowerOnHours)
+		printMV("Ciclos encendido", res.Fields.PowerCycles)
+		printMV("Vida restante E7 (%)", res.Fields.HealthPct)
+		printMV("Escritos F1 (GB)", res.Fields.DataWrittenGB)
+		printMV("Leidos F2 (GB)", res.Fields.DataReadGB)
+		printMV("Reasignados 05", res.Fields.ReallocatedSectors)
+		printMV("Eventos reasig. C4", res.Fields.ReallocatedEvents)
+		printMV("Pendientes C5", res.Fields.PendingSectors)
+		printMV("Incorregibles C6", res.Fields.UncorrectableSectors)
+		printMV("Errores CRC C7", res.Fields.CRCErrors)
+
+		fmt.Printf("\n  Atributos SMART (%d):\n", len(res.Fields.Attributes))
+		fmt.Printf("  %-4s %-6s %-6s %-6s %-5s %-14s %s\n", "ID", "Cur", "Worst", "Thres", "Fallo", "Raw (hex)", "Nombre")
 		fmt.Printf("  %s\n", strings.Repeat("-", 70))
-		for _, attr := range fields.Attributes {
-			fail := " "
-			if attr.Threshold > 0 && attr.Current <= attr.Threshold {
+		for _, at := range res.Fields.Attributes {
+			fail := ""
+			if at.Threshold > 0 && at.Current <= at.Threshold {
 				fail = "!"
 			}
-			fmt.Printf("  %02X   %-6d %-6d %-6d %-6s %-14s %s\n",
-				attr.ID, attr.Current, attr.Worst, attr.Threshold, fail, attr.RawHex, attr.Name)
+			fmt.Printf("  %02X   %-6d %-6d %-6d %-5s %-14s %s\n",
+				at.ID, at.Current, at.Worst, at.Threshold, fail, at.RawHex, at.Name)
 		}
 		fmt.Println()
 	}
 
-	// Dump JSON completo para facilitar diagnóstico
-	fmt.Println("── JSON completo ─────────────────────────────────────────────")
-	for _, d := range disks {
-		if d.BusType != busTypeSATAD && d.BusType != busTypeUSBD {
-			continue
-		}
-		if d.DeviceId == "" {
-			continue
-		}
-		var fields ataSmartFields
-		var model string
-		var err error
-		if d.BusType == busTypeSATAD {
-			fields, model, err = ReadATASMARTDirect(d.DeviceId)
-		} else {
-			fields, model, err = ReadATASMARTUSB(d.DeviceId)
-		}
-		if err != nil {
-			continue
-		}
-		out := map[string]any{
-			"device":          "PhysicalDrive" + d.DeviceId,
-			"bus":             busTypeName(d.BusType),
-			"model":           model,
-			"predict_failure": fields.PredictFailure,
-			"predict_failure_attr": fields.PredictFailureAttr,
-			"attributes":      fields.Attributes,
-		}
-		b, _ := json.MarshalIndent(out, "  ", "  ")
-		fmt.Printf("  %s\n\n", b)
-	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+
+	fmt.Println("-- JSON del diagnostico ------------------------------------------")
+	_ = enc.Encode(results)
+
+	fmt.Println("-- JSON de physical_disks tal como lo enviaria el informe diario --")
+	_ = enc.Encode(collectDiskHealth())
 }
 
 // printMV imprime un MeasuredValue si no es nil.
@@ -137,8 +156,8 @@ func printMV(label string, mv *report.MeasuredValue) {
 		return
 	}
 	if mv.Value != nil {
-		fmt.Printf("  %-26s %d\n", label+":", *mv.Value)
+		fmt.Printf("  %-22s %d\n", label+":", *mv.Value)
 	} else {
-		fmt.Printf("  %-26s (%s)\n", label+":", mv.Status)
+		fmt.Printf("  %-22s (%s)\n", label+":", mv.Status)
 	}
 }

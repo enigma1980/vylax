@@ -4,7 +4,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, HEALTH_PCT_CHANGE, HEALTH_PCT_WATCH, TEMP_ATA_CHANGE } from '../src/lib/disk-verdict.js';
+import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, HEALTH_PCT_CHANGE, HEALTH_PCT_WATCH, TEMP_ATA_CHANGE, isAtaBus, isUsbBus } from '../src/lib/disk-verdict.js';
 import type { DiskReading } from '../src/lib/disk-verdict.js';
 
 function ok(value: number) { return { value, status: 'ok' as const }; }
@@ -220,6 +220,22 @@ describe('diskVerdict ATA — Vigilar', () => {
     const r = diskVerdict({ ...BASE_ATA, temperature_c: ok(TEMP_ATA_CHANGE) });
     assert.equal(r.level, 'vigilar');
     assert.ok(r.reasons.some(s => s.includes('Temperatura')));
+  });
+});
+
+describe('bus ATA/USB', () => {
+  test('sata_raid y usb_prolific usan el umbral de temperatura ATA', () => {
+    for (const bus of ['sata_raid', 'usb_prolific', 'usb_sat']) {
+      const r = diskVerdict({ ...BASE_ATA, bus, temperature_c: ok(TEMP_ATA_CHANGE) });
+      assert.equal(r.level, 'vigilar', bus);
+    }
+  });
+
+  test('isUsbBus / isAtaBus', () => {
+    assert.ok(isUsbBus('usb') && isUsbBus('usb_sat') && isUsbBus('usb_prolific'));
+    assert.ok(!isUsbBus('sata') && !isUsbBus('sata_raid') && !isUsbBus(undefined));
+    assert.ok(isAtaBus('sata_raid') && isAtaBus('usb_prolific'));
+    assert.ok(!isAtaBus('nvme') && !isAtaBus(null));
   });
 });
 

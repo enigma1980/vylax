@@ -5,7 +5,7 @@ import { getSession }                              from '@/lib/dal';
 import { getDevice, getDeviceMetrics, getClientsWithSites } from '@/lib/dashboard';
 import type { DeviceDetail, MetricPoint }            from '@/lib/dashboard';
 import { securityChecks, performanceChecks }         from '@/lib/device-checks';
-import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, CW_BIT_TEXT } from '@/lib/disk-verdict';
+import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, CW_BIT_TEXT, isAtaBus, isUsbBus } from '@/lib/disk-verdict';
 import type { DiskReading }                          from '@/lib/disk-verdict';
 import { batteryVerdict, BATTERY_HEALTH_CHANGE, BATTERY_HEALTH_WATCH } from '@/lib/battery-verdict';
 import { BreadcrumbSetter }                          from './BreadcrumbSetter';
@@ -140,6 +140,13 @@ const SOURCE_LABEL: Record<string, string> = {
   'msft':           'Windows (básico)',
   'windows':        'Windows (básico)',
   'wmi':            'Windows (básico)',
+  'ata_smart_rcv':     'SATA (lectura directa)',
+  'ata_pass_through':  'SATA (ATA pass-through)',
+  'ata_sat12':         'USB (SAT)',
+  'ata_sat16':         'USB (SAT)',
+  'ata_prolific':      'USB (Prolific)',
+  'ata_smart_direct':  'SATA (lectura directa)',
+  'ata_smart_usb_sat': 'USB (SAT)',
 };
 function smartSourceLabel(s: string): string {
   return SOURCE_LABEL[s.toLowerCase().trim()] ?? s;
@@ -789,8 +796,8 @@ export default async function EquipoPage({
                   const srcLabel = d.smart_source ? smartSourceLabel(d.smart_source as string) : null;
                   const isNvme   = (srcLabel?.startsWith('NVMe') ?? false)
                                 || (d as { type?: string }).type === 'NVMe';
-                  const isATA    = d.bus === 'sata' || d.bus === 'usb' || d.bus === 'usb_sat';
-                  const isUSB    = d.bus === 'usb' || d.bus === 'usb_sat';
+                  const isATA    = isAtaBus(d.bus);
+                  const isUSB    = isUsbBus(d.bus);
                   const ataAttrs = isATA ? (d.ata_attributes ?? []) : [];
 
                   const reallocR  = fmtMV(d.reallocated_sectors,   v => grpN(v));

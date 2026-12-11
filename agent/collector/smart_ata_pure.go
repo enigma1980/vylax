@@ -112,7 +112,9 @@ func mvStatus(s string) *report.MeasuredValue {
 
 // isKingstonSA400 devuelve true si el modelo es de la familia Kingston SA400.
 func isKingstonSA400(model string) bool {
-	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(model)), "SA400")
+	m := strings.ToUpper(strings.TrimSpace(model))
+	m = strings.TrimPrefix(m, "KINGSTON ")
+	return strings.HasPrefix(m, "SA400")
 }
 
 // MapATAAttributes mapea los atributos SMART crudos a los campos de salud del disco.

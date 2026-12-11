@@ -11,6 +11,14 @@ export const HEALTH_PCT_CHANGE = 20;  // % vida restante → Cambiar
 export const HEALTH_PCT_WATCH  = 30;  // % vida restante → Vigilar
 export const TEMP_ATA_CHANGE   = 60;  // °C disco ATA → Vigilar (HDD/SSD sin rango de spare)
 
+/** Valores de "bus" que envía el agente: sata, sata_raid, usb, usb_sat, usb_prolific, nvme… */
+export function isUsbBus(bus: string | null | undefined): boolean {
+  return bus === 'usb' || bus?.startsWith('usb_') === true;
+}
+export function isAtaBus(bus: string | null | undefined): boolean {
+  return bus === 'sata' || bus === 'sata_raid' || isUsbBus(bus);
+}
+
 // Bits del campo critical_warning (NVMe) ordenados de menor a mayor
 export const CW_BIT_TEXT: [number, string][] = [
   [0, 'reservas por debajo del mínimo'],
@@ -171,9 +179,7 @@ export function diskVerdict(
   }
 
   const temp = okVal(reading.temperature_c);
-  const tempThreshold = (reading.bus === 'sata' || reading.bus === 'usb' || reading.bus === 'usb_sat')
-    ? TEMP_ATA_CHANGE
-    : TEMP_WATCH;
+  const tempThreshold = isAtaBus(reading.bus) ? TEMP_ATA_CHANGE : TEMP_WATCH;
   if (temp !== null && temp >= tempThreshold) {
     vigilar.push(`Temperatura elevada (${temp} °C)`);
   }

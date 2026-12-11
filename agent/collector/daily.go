@@ -22,7 +22,7 @@ func CollectDaily() report.Daily {
 	return report.Daily{
 		Type:        "daily",
 		CollectedAt: now.Format(time.RFC3339),
-		PhysicalDisks: withTimeout("disk_health", 30*time.Second,
+		PhysicalDisks: withTimeout("disk_health", 60*time.Second,
 			collectDiskHealth, nil),
 		WindowsUpdate: withTimeout("windows_update", 90*time.Second,
 			collectWindowsUpdate, report.WindowsUpdate{}),
@@ -91,12 +91,6 @@ func collectDiskHealth() []report.DiskHealth {
 		failByInstance[strings.ToLower(f.InstanceName)] = f.PredictFailure
 	}
 
-	const (
-		busTypeNVMe = 17
-		busTypeSATA = 7
-		busTypeUSB  = 15
-	)
-
 	out := make([]report.DiskHealth, 0, len(disks))
 	for _, d := range disks {
 		health := healthStatusNames[d.HealthStatus]
@@ -120,7 +114,7 @@ func collectDiskHealth() []report.DiskHealth {
 		// Prioridad: 1) IDENTIFY_CTRL Intel RST  2) STORAGE_DEVICE_DESCRIPTOR  3) MSFT.
 		serialWindows := ""
 		nvmeModel := ""
-		if d.BusType == busTypeNVMe && d.DeviceId != "" {
+		if d.BusType == stBusNVMe && d.DeviceId != "" {
 			if id, err := readNvmeIdentifyIntelRST(d.DeviceId); err == nil {
 				nvmeModel = id.Model
 				log.Printf("info daily: NVMe Intel RST disco %s → serial=%s modelo=%s",
@@ -148,41 +142,34 @@ func collectDiskHealth() []report.DiskHealth {
 		}
 
 		switch {
-		case d.BusType == busTypeNVMe && d.DeviceId != "":
+		case d.BusType == stBusNVMe && d.DeviceId != "":
 			// NVMe: estándar Windows → Intel RST miniport → MSFT fallback.
 			if !setNvmeHealth(&dh, d.DeviceId, serial) && d.ObjectId != "" {
 				setMSFTCounters(&dh, d.ObjectId, serial, true)
 			}
 
-		case d.BusType == busTypeSATA && d.DeviceId != "":
-			// SATA nativo: SMART_RCV_DRIVE_DATA.
-			fields, model, err := ReadATASMARTDirect(d.DeviceId)
-			if err == nil {
-				fillATAData(&dh, fields, model, "ata_smart_direct")
-			} else if isAccessDenied(err) {
-				log.Printf("aviso daily: SATA SMART disco %s: acceso denegado", serial)
+		case ataEligibleBus(d.BusType) && d.DeviceId != "":
+			// No NVMe: cascada SMART_RCV → ATA_PASS_THROUGH → SAT12 → SAT16 → Prolific.
+			res := readATA(d.DeviceId, d.BusType, serial, true)
+			dh.Serial, dh.SerialWindows, dh.Model, dh.Firmware =
+				resolveATAIdentity(serial, res.Product, res.Identity, res.IdentityOK, res.Prolific)
+			switch {
+			case res.Method != "":
+				fillATAData(&dh, res.Fields, res.Method)
+				dh.Bus = ataBusLabel(res.Method, d.BusType, res.AdapterBus)
+			case res.AccessDenied:
+				log.Printf("aviso daily: SMART ATA disco %s: acceso denegado", serial)
 				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
 				dh.WearPct = report.MeasuredValueStatus("inaccessible")
-			} else {
-				log.Printf("aviso daily: SATA SMART disco %s: %v; fallback MSFT", serial, err)
+			case d.BusType == stBusUSB:
+				log.Printf("aviso daily: SMART ATA disco USB %s: ningún método (%s)", serial, ataAttemptsSummary(res.Attempts))
+				dh.TemperatureC = report.MeasuredValueStatus("not_supported")
+				dh.WearPct = report.MeasuredValueStatus("not_supported")
+			default:
+				log.Printf("aviso daily: SMART ATA disco %s: ningún método (%s); fallback MSFT", serial, ataAttemptsSummary(res.Attempts))
 				if d.ObjectId != "" {
 					setMSFTCounters(&dh, d.ObjectId, serial, false)
 				}
-			}
-
-		case d.BusType == busTypeUSB && d.DeviceId != "":
-			// USB SAT: ATA PASS-THROUGH (12 bytes; fallback 16 bytes).
-			fields, model, err := ReadATASMARTUSB(d.DeviceId)
-			if err == nil {
-				fillATAData(&dh, fields, model, "ata_smart_usb_sat")
-			} else if isAccessDenied(err) {
-				log.Printf("aviso daily: USB SMART disco %s: acceso denegado", serial)
-				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
-				dh.WearPct = report.MeasuredValueStatus("inaccessible")
-			} else {
-				log.Printf("aviso daily: USB SMART disco %s: %v; sin datos SMART", serial, err)
-				dh.TemperatureC = report.MeasuredValueStatus("not_supported")
-				dh.WearPct = report.MeasuredValueStatus("not_supported")
 			}
 
 		case d.ObjectId != "":
@@ -199,8 +186,21 @@ func collectDiskHealth() []report.DiskHealth {
 		out = append(out, dh)
 	}
 
+	if cleared := dedupeDiskHealthIdentities(out); len(cleared) > 0 {
+		log.Printf("aviso daily: identidad duplicada en varios discos, se omite: %v", cleared)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Serial < out[j].Serial })
 	return out
+}
+
+func ataAttemptsSummary(at []ataAttempt) string {
+	parts := make([]string, 0, len(at))
+	for _, a := range at {
+		if !a.OK {
+			parts = append(parts, a.Method+"/"+a.Step+": "+a.Error)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // setNvmeHealth intenta leer el Health Log NVMe en este orden:
@@ -241,18 +241,18 @@ func setNvmeHealth(dh *report.DiskHealth, deviceNum, serial string) bool {
 
 // fillNvmeData rellena dh con los valores del log NVMe y registra la fuente.
 func fillNvmeData(dh *report.DiskHealth, nl *nvmeHealthLog, source string) {
-	dh.TemperatureC            = report.MeasuredValueOK(nl.TemperatureC)
-	dh.WearPct                 = report.MeasuredValueOK(nl.PercentageUsed)
-	dh.PowerOnHours            = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
-	dh.PowerCycles             = report.MeasuredValueOKPtr(int(nl.PowerCycles))
-	dh.AvailableSpare          = report.MeasuredValueOKPtr(nl.AvailableSpare)
+	dh.TemperatureC = report.MeasuredValueOK(nl.TemperatureC)
+	dh.WearPct = report.MeasuredValueOK(nl.PercentageUsed)
+	dh.PowerOnHours = report.MeasuredValueOKPtr(int(nl.PowerOnHours))
+	dh.PowerCycles = report.MeasuredValueOKPtr(int(nl.PowerCycles))
+	dh.AvailableSpare = report.MeasuredValueOKPtr(nl.AvailableSpare)
 	dh.AvailableSpareThreshold = report.MeasuredValueOKPtr(nl.AvailableSpareThreshold)
-	dh.CriticalWarning         = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
-	dh.UnsafeShutdowns         = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
-	dh.MediaErrors             = report.MeasuredValueOKPtr(int(nl.MediaErrors))
-	dh.DataUnitsReadGB         = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
-	dh.DataUnitsWrittenGB      = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
-	dh.SmartSource             = source
+	dh.CriticalWarning = report.MeasuredValueOKPtr(int(nl.CriticalWarning))
+	dh.UnsafeShutdowns = report.MeasuredValueOKPtr(int(nl.UnsafeShutdowns))
+	dh.MediaErrors = report.MeasuredValueOKPtr(int(nl.MediaErrors))
+	dh.DataUnitsReadGB = report.MeasuredValueOKPtr(int(nl.DataUnitsReadGB))
+	dh.DataUnitsWrittenGB = report.MeasuredValueOKPtr(int(nl.DataUnitsWrittenGB))
+	dh.SmartSource = source
 }
 
 // setMSFTCounters rellena dh con datos de MSFT_StorageReliabilityCounter (ASSOCIATORS OF).
@@ -302,27 +302,8 @@ func setMSFTCounters(dh *report.DiskHealth, objectId, serial string, nvmeFallbac
 	}
 }
 
-// busTypeName convierte el BusType de MSFT_PhysicalDisk a etiqueta de texto.
-func busTypeName(bt uint16) string {
-	switch bt {
-	case 7:
-		return "sata"
-	case 15:
-		return "usb"
-	case 17:
-		return "nvme"
-	case 8:
-		return "raid"
-	case 11:
-		return "sas"
-	default:
-		return ""
-	}
-}
-
-// fillATAData rellena dh con los campos SMART ATA y el modelo/fuente.
-func fillATAData(dh *report.DiskHealth, f ataSmartFields, model, source string) {
-	dh.Model = model
+// fillATAData rellena dh con los campos SMART ATA; source es el método que funcionó.
+func fillATAData(dh *report.DiskHealth, f ataSmartFields, source string) {
 	dh.SmartSource = source
 	if f.Temperature != nil {
 		dh.TemperatureC = *f.Temperature
@@ -336,18 +317,18 @@ func fillATAData(dh *report.DiskHealth, f ataSmartFields, model, source string) 
 	} else {
 		dh.WearPct = report.MeasuredValueStatus("not_supported")
 	}
-	dh.PowerOnHours   = f.PowerOnHours
-	dh.PowerCycles    = f.PowerCycles
+	dh.PowerOnHours = f.PowerOnHours
+	dh.PowerCycles = f.PowerCycles
 	dh.DataUnitsWrittenGB = f.DataWrittenGB
-	dh.DataUnitsReadGB    = f.DataReadGB
-	dh.ReallocatedSectors   = f.ReallocatedSectors
-	dh.ReallocatedEvents    = f.ReallocatedEvents
-	dh.PendingSectors       = f.PendingSectors
+	dh.DataUnitsReadGB = f.DataReadGB
+	dh.ReallocatedSectors = f.ReallocatedSectors
+	dh.ReallocatedEvents = f.ReallocatedEvents
+	dh.PendingSectors = f.PendingSectors
 	dh.UncorrectableSectors = f.UncorrectableSectors
-	dh.CRCErrors            = f.CRCErrors
-	dh.AtaAttributes        = f.Attributes
+	dh.CRCErrors = f.CRCErrors
+	dh.AtaAttributes = f.Attributes
 	if f.PredictFailure {
-		dh.PredictFailure    = true
+		dh.PredictFailure = true
 		dh.PredictFailureAttr = f.PredictFailureAttr
 	}
 }
@@ -558,7 +539,7 @@ func parseQFEDate(s string) time.Time {
 	for _, layout := range []string{
 		"1/2/2006", "1/2/2006 15:04:05", // americano M/D/YYYY
 		"2/1/2006", "2/1/2006 15:04:05", // europeo D/M/YYYY
-		"2006-01-02",                     // ISO
+		"2006-01-02", // ISO
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t

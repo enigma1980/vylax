@@ -51,18 +51,18 @@ type msftPhysicalDiskInv struct {
 
 // placeholders de relleno que los fabricantes dejan en los campos BIOS/DMI.
 var hwPlaceholders = map[string]struct{}{
-	"system serial number":    {},
-	"to be filled by o.e.m.": {},
-	"default string":          {},
-	"0123456789":              {},
-	"all series":              {},
-	"n/a":                     {},
-	"none":                    {},
-	"not applicable":          {},
-	"not specified":           {},
-	"chassis serial number":   {},
-	"base board serial number":{},
-	"ffffffff":                {},
+	"system serial number":     {},
+	"to be filled by o.e.m.":   {},
+	"default string":           {},
+	"0123456789":               {},
+	"all series":               {},
+	"n/a":                      {},
+	"none":                     {},
+	"not applicable":           {},
+	"not specified":            {},
+	"chassis serial number":    {},
+	"base board serial number": {},
+	"ffffffff":                 {},
 }
 
 func cleanHWString(s string) string {
@@ -237,8 +237,6 @@ func collectPhysicalDisksForInventory() []report.PhysicalDisk {
 		return nil
 	}
 
-	const busTypeNVMeInv = uint16(17)
-
 	out := make([]report.PhysicalDisk, 0, len(rows))
 	for _, r := range rows {
 		media := mediaTypeNames[r.MediaType]
@@ -251,21 +249,31 @@ func collectPhysicalDisksForInventory() []report.PhysicalDisk {
 		}
 		serial := cleanHWString(r.SerialNumber)
 		serialWindows := ""
-		// NVMe: usar serial real de IDENTIFY_CTRL como identidad primaria.
-		if r.BusType == busTypeNVMeInv && r.DeviceId != "" {
+		model := cleanHWString(r.Model)
+		switch {
+		case r.BusType == stBusNVMe && r.DeviceId != "":
+			// NVMe: usar serial real de IDENTIFY_CTRL como identidad primaria.
 			if id, err := readNvmeIdentifyIntelRST(r.DeviceId); err == nil && id.Serial != serial {
 				serialWindows = serial
 				serial = id.Serial
 			}
+		case ataEligibleBus(r.BusType) && r.DeviceId != "":
+			// ATA (también detrás de puentes USB): serial y modelo de IDENTIFY DEVICE.
+			res := readATA(r.DeviceId, r.BusType, serial, false)
+			serial, serialWindows, model, _ =
+				resolveATAIdentity(serial, model, res.Identity, res.IdentityOK, res.Prolific)
 		}
 		out = append(out, report.PhysicalDisk{
-			Model:         cleanHWString(r.Model),
+			Model:         model,
 			Serial:        serial,
 			SerialWindows: serialWindows,
 			Media:         media,
 			Bus:           bus,
 			SizeBytes:     r.Size,
 		})
+	}
+	if cleared := dedupePhysicalDiskIdentities(out); len(cleared) > 0 {
+		log.Printf("aviso inventario: identidad duplicada en varios discos, se omite: %v", cleared)
 	}
 	return out
 }
@@ -278,11 +286,11 @@ func inventoryHash(inv report.Inventory) string {
 	sort.Slice(disks, func(i, j int) bool { return disks[i].Serial < disks[j].Serial })
 
 	canonical := struct {
-		System  report.SystemInfo   `json:"system"`
-		CPU     report.CPUInfo      `json:"cpu"`
-		MemTotal uint64             `json:"memory_total_bytes"`
-		OS      report.OSInfo       `json:"os"`
-		Disks   []report.PhysicalDisk `json:"physical_disks"`
+		System   report.SystemInfo     `json:"system"`
+		CPU      report.CPUInfo        `json:"cpu"`
+		MemTotal uint64                `json:"memory_total_bytes"`
+		OS       report.OSInfo         `json:"os"`
+		Disks    []report.PhysicalDisk `json:"physical_disks"`
 	}{
 		System:   inv.System,
 		CPU:      inv.CPU,

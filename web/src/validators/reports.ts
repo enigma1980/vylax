@@ -95,6 +95,7 @@ export const dailyReportSchema = z.object({
     serial_windows:            z.string().optional(),
     nvme_model:                z.string().optional(),
     model:                     z.string().optional(),
+    firmware:                  z.string().optional(),
     bus:                       z.string().optional(),
     health:                    z.string().optional(),
     predict_failure:           z.boolean().optional(),
