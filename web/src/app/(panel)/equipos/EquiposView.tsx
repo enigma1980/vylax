@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { applyFilters, computeCounts, type FilterType } from '@/lib/device-filters';
 import type { DeviceOrgRow } from '@/lib/dashboard';
+import { normalizeWindowsName } from '@/lib/os-support';
 
 const PAGE_SIZE = 50;
 
@@ -223,7 +224,10 @@ export function EquiposView({ devices, clientList }: Props) {
                   <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)', maxWidth: '160px' }}>
                     <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {d.osName
-                        ? d.osName.replace(/Windows Server\s?/i, 'WS ').replace(/Windows\s?/i, 'Win ').replace(/\s+\(.*\)/, '')
+                        ? (normalizeWindowsName(d.osName, d.osBuild) ?? d.osName)
+                            .replace(/Windows Server\s?/i, 'WS ')
+                            .replace(/Windows\s?/i, 'Win ')
+                            .replace(/\s+\(.*\)/, '')
                         : '—'}
                     </span>
                   </td>

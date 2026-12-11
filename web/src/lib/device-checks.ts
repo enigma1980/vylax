@@ -1,4 +1,4 @@
-import { isOsSupported } from './os-support';
+import { getEolDate, normalizeWindowsName } from './os-support';
 import { diskVerdict } from './disk-verdict';
 import type { DiskReading } from './disk-verdict';
 import { batteryVerdict } from './battery-verdict';
@@ -59,12 +59,16 @@ function checkWindowsUpdate(windowsUpdate: unknown, now: Date): CheckStatus {
   return daysSince <= 45 ? 'ok' : 'warn';
 }
 
-/** osInfo: { build?: string; name?: string } — comprueba contra la tabla de EOL según edición */
+/** osInfo: { build?, name?, installation_type? } — comprueba contra la tabla de EOL según edición.
+ *  Versión desconocida (sin datos de EOL) → 'no-data'; no marca como "sin soporte". */
 function checkOs(osInfo: unknown, now: Date): CheckStatus {
   if (!osInfo || typeof osInfo !== 'object') return 'no-data';
-  const os = osInfo as { build?: string; name?: string };
+  const os = osInfo as { build?: string; name?: string; installation_type?: string };
   if (!os.build) return 'no-data';
-  return isOsSupported(os.build, os.name, now) ? 'ok' : 'warn';
+  const name = normalizeWindowsName(os.name, os.build, os.installation_type);
+  const eol = getEolDate(os.build, name ?? undefined);
+  if (!eol) return 'no-data';
+  return now < eol ? 'ok' : 'warn';
 }
 
 export function securityChecks(

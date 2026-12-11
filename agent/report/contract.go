@@ -249,11 +249,13 @@ type CPUInfo struct {
 }
 
 type OSInfo struct {
-	Name        string `json:"name,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Build       string `json:"build,omitempty"`
-	DisplayVer  string `json:"display_version,omitempty"`
-	InstallDate string `json:"install_date,omitempty"`
+	Name             string `json:"name,omitempty"`
+	ProductNameRaw   string `json:"product_name_raw,omitempty"`  // nombre original del registro (antes de la corrección Win11)
+	InstallationType string `json:"installation_type,omitempty"` // "Client" | "Server" | "Server Core"
+	Version          string `json:"version,omitempty"`
+	Build            string `json:"build,omitempty"`
+	DisplayVer       string `json:"display_version,omitempty"`
+	InstallDate      string `json:"install_date,omitempty"`
 }
 
 type PhysicalDisk struct {

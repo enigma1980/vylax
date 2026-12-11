@@ -22,6 +22,7 @@ const EOL_PRO: Record<string, Date> = {
   '22621': new Date('2024-10-08'), // 22H2
   '22631': new Date('2025-11-11'), // 23H2
   '26100': new Date('2026-10-13'), // 24H2
+  // 25H2 (~26200) y 26H2 (26300): fechas de fin de soporte pendientes de publicación oficial
 };
 
 // Fin de soporte para ediciones Enterprise / Education y Windows Server
@@ -37,11 +38,12 @@ const EOL_ENT: Record<string, Date> = {
   '22621': new Date('2025-10-14'), // 22H2
   '22631': new Date('2026-11-10'), // 23H2
   '26100': new Date('2028-10-10'), // 24H2
+  // 25H2 (~26200) y 26H2 (26300): fechas de fin de soporte pendientes de publicación oficial
   // Windows Server
   '14393': new Date('2027-01-12'), // Server 2016
   '17763': new Date('2029-01-09'), // Server 2019
   '20348': new Date('2031-10-14'), // Server 2022
-  '26080': new Date('2034-10-10'), // Server 2025
+  '26080': new Date('2034-10-10'), // Server 2025 (build interno previo a RTM 26100)
 };
 
 function majorBuild(buildNumber: string): string {
@@ -75,4 +77,25 @@ export function isOsSupported(
   const eol = getEolDate(buildNumber, osName);
   if (!eol) return false;
   return now < eol;
+}
+
+/**
+ * Corrige el nombre del SO para equipos Windows 11 que el registro identifica
+ * como "Windows 10". Solo aplica a sistemas cliente (nombre sin "Server") con
+ * build ≥ 22000. Los servidores y versiones anteriores no se tocan.
+ *
+ * @param installationType - "Client" | "Server" | "Server Core" (del agente v1.4+;
+ *   si no está disponible se infiere solo por build y nombre)
+ */
+export function normalizeWindowsName(
+  name: string | null | undefined,
+  build: string | null | undefined,
+  installationType?: string | null,
+): string | null | undefined {
+  if (!name || !build) return name;
+  if (name.toLowerCase().includes('server')) return name;
+  if (installationType && installationType !== 'Client') return name;
+  const major = parseInt(majorBuild(build), 10);
+  if (isNaN(major) || major < 22000) return name;
+  return name.replace(/^Windows 10\b/, 'Windows 11');
 }

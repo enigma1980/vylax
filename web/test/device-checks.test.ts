@@ -9,7 +9,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isOsSupported, getEolDate }   from '../src/lib/os-support.js';
+import { isOsSupported, getEolDate, normalizeWindowsName } from '../src/lib/os-support.js';
 import { effectiveDeviceType }          from '../src/lib/device-status.js';
 import { securityChecks, performanceChecks } from '../src/lib/device-checks.js';
 
@@ -46,7 +46,7 @@ describe('os-support', () => {
     assert.equal(isOsSupported('19045.6466', null, NOW), false);
   });
 
-  it('build desconocido → no soportado (conservador)', () => {
+  it('build desconocido → no soportado en isOsSupported (conservador)', () => {
     assert.equal(isOsSupported('99999', null, NOW), false);
   });
 
@@ -79,6 +79,39 @@ describe('os-support', () => {
 
   it('Server build sin nombre también encuentra EOL (fallback a tabla Enterprise)', () => {
     assert.equal(isOsSupported('20348', null, NOW), true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// normalizeWindowsName
+// ---------------------------------------------------------------------------
+
+describe('normalizeWindowsName', () => {
+  it('Home build 26300 → "Windows 11 Home"', () => {
+    assert.equal(normalizeWindowsName('Windows 10 Home', '26300.9974', 'Client'), 'Windows 11 Home');
+  });
+
+  it('Pro build 19045 → "Windows 10 Pro" (sin cambios)', () => {
+    assert.equal(normalizeWindowsName('Windows 10 Pro', '19045.6466', 'Client'), 'Windows 10 Pro');
+  });
+
+  it('Server 2025 build 26100 → sin cambios (nombre contiene "Server")', () => {
+    assert.equal(
+      normalizeWindowsName('Windows Server 2025 Standard', '26100', 'Server'),
+      'Windows Server 2025 Standard',
+    );
+  });
+
+  it('sin installation_type pero build ≥ 22000 y nombre sin "Server" → corrige', () => {
+    assert.equal(normalizeWindowsName('Windows 10 Pro', '22621', undefined), 'Windows 11 Pro');
+  });
+
+  it('nombre null → devuelve null', () => {
+    assert.equal(normalizeWindowsName(null, '26300'), null);
+  });
+
+  it('build null → devuelve el nombre sin cambios', () => {
+    assert.equal(normalizeWindowsName('Windows 10 Home', null), 'Windows 10 Home');
   });
 });
 
@@ -155,6 +188,17 @@ describe('securityChecks', () => {
 
   it('osInfo sin build → no-data', () => {
     const r = securityChecks({ antivirus: AV_OK, windowsUpdate: WU_OK, osInfo: { name: 'Windows' } }, NOW);
+    assert.equal(r.details[2].status, 'no-data');
+  });
+
+  it('versión futura desconocida (build 99999) → no-data, NO warn', () => {
+    const r = securityChecks({ antivirus: AV_OK, windowsUpdate: WU_OK, osInfo: { build: '99999', name: 'Windows 11 Home' } }, NOW);
+    assert.equal(r.details[2].status, 'no-data');
+  });
+
+  it('Windows 10 Home build 26300 → "Windows 11 Home" corregido por checkOs (soportado si EOL > NOW)', () => {
+    // build 26300 no tiene EOL en la tabla → no-data (sin datos de soporte)
+    const r = securityChecks({ antivirus: AV_OK, windowsUpdate: WU_OK, osInfo: { build: '26300.9974', name: 'Windows 10 Home', installation_type: 'Client' } }, NOW);
     assert.equal(r.details[2].status, 'no-data');
   });
 });

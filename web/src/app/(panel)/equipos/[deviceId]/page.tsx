@@ -5,6 +5,7 @@ import { getSession }                              from '@/lib/dal';
 import { getDevice, getDeviceMetrics, getClientsWithSites } from '@/lib/dashboard';
 import type { DeviceDetail, MetricPoint }            from '@/lib/dashboard';
 import { securityChecks, performanceChecks }         from '@/lib/device-checks';
+import { normalizeWindowsName, getEolDate }          from '@/lib/os-support';
 import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, CW_BIT_TEXT, isAtaBus, isUsbBus } from '@/lib/disk-verdict';
 import type { DiskReading }                          from '@/lib/disk-verdict';
 import { batteryVerdict, BATTERY_HEALTH_CHANGE, BATTERY_HEALTH_WATCH } from '@/lib/battery-verdict';
@@ -282,13 +283,15 @@ function secDetailRows(device: DeviceDetail): Array<{ name: string; value: strin
   }
 
   // Sistema operativo
-  const os = device.osInfo;
+  const os = device.osInfo as ({ name?: string; build?: string; installation_type?: string } | null);
   if (!os?.name) {
     rows.push({ name: 'Sistema operativo', value: 'Sin datos', color: CHECK_COLOR['no-data'] });
   } else {
-    const isOld = /Windows (7|8|10)\b/.test(os.name);
-    const short = os.name.replace(/\s+\(.*\)/, '').replace(/\s+\d{4,}$/, '');
-    if (isOld) {
+    const displayName = normalizeWindowsName(os.name, os.build, os.installation_type) ?? os.name;
+    const short = displayName.replace(/\s+\(.*\)/, '').replace(/\s+\d{4,}$/, '');
+    const eol  = os.build ? getEolDate(os.build, displayName) : null;
+    const now  = new Date();
+    if (eol && now >= eol) {
       rows.push({ name: 'Sistema operativo', value: `${short} sin soporte`, color: CHECK_COLOR.warn });
     } else {
       rows.push({ name: 'Sistema operativo', value: short, color: CHECK_COLOR.ok });

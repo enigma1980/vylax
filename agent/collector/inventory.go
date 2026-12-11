@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -201,6 +202,7 @@ func collectOSInfo() report.OSInfo {
 	defer k.Close()
 
 	if v, _, err := k.GetStringValue("ProductName"); err == nil {
+		info.ProductNameRaw = v
 		info.Name = v
 	}
 	if v, _, err := k.GetStringValue("DisplayVersion"); err == nil {
@@ -211,6 +213,19 @@ func collectOSInfo() report.OSInfo {
 	ubr, _, _ := k.GetIntegerValue("UBR")
 	if build != "" {
 		info.Build = fmt.Sprintf("%s.%d", build, ubr)
+	}
+
+	// InstallationType: "Client" en escritorio, "Server" / "Server Core" en servidor.
+	if v, _, err := k.GetStringValue("InstallationType"); err == nil {
+		info.InstallationType = v
+	}
+
+	// Corrección Windows 10/11: el registro reporta "Windows 10" en equipos Windows 11.
+	// Solo se aplica a sistemas cliente con build ≥ 22000.
+	if info.Name != "" && info.InstallationType == "Client" {
+		if buildMajor, err := strconv.Atoi(build); err == nil && buildMajor >= 22000 {
+			info.Name = strings.Replace(info.Name, "Windows 10", "Windows 11", 1)
+		}
 	}
 
 	// Versión kernel: CurrentMajorVersionNumber.CurrentMinorVersionNumber.CurrentBuild
