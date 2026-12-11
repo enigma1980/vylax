@@ -173,9 +173,12 @@ func MeasuredValueStatusPtr(s string) *MeasuredValue { mv := MeasuredValueStatus
 type DiskHealth struct {
 	Serial        string `json:"serial"`                    // número de serie real del dispositivo
 	SerialWindows string `json:"serial_windows,omitempty"`  // identificador Windows secundario (MSFT_PhysicalDisk)
-	NvmeModel     string `json:"nvme_model,omitempty"`      // modelo real de IDENTIFY CONTROLLER
-	Health         string `json:"health"`
-	PredictFailure bool          `json:"predict_failure"`
+	NvmeModel     string `json:"nvme_model,omitempty"`      // modelo real de IDENTIFY CONTROLLER (NVMe)
+	Model         string `json:"model,omitempty"`           // modelo real (SATA/USB, de STORAGE_DEVICE_DESCRIPTOR)
+	Bus           string `json:"bus,omitempty"`             // "sata" | "usb_sat" | "nvme" | ...
+	Health             string `json:"health"`
+	PredictFailure     bool   `json:"predict_failure"`
+	PredictFailureAttr string `json:"predict_failure_attr,omitempty"` // atributo que disparó predict_failure
 	TemperatureC   MeasuredValue `json:"temperature_c"`
 	WearPct        MeasuredValue `json:"wear_pct"`
 	// Contrato v1.4: campos extendidos NVMe/SMART (solo cuando el origen los proporciona)
@@ -189,6 +192,25 @@ type DiskHealth struct {
 	DataUnitsReadGB         *MeasuredValue `json:"data_units_read_gb,omitempty"`
 	DataUnitsWrittenGB      *MeasuredValue `json:"data_units_written_gb,omitempty"`
 	SmartSource             string         `json:"smart_source,omitempty"`
+	// Campos ATA SMART (SATA y USB SAT)
+	ReallocatedSectors   *MeasuredValue `json:"reallocated_sectors,omitempty"`
+	ReallocatedEvents    *MeasuredValue `json:"reallocated_events,omitempty"`
+	PendingSectors       *MeasuredValue `json:"pending_sectors,omitempty"`
+	UncorrectableSectors *MeasuredValue `json:"uncorrectable_sectors,omitempty"`
+	CRCErrors            *MeasuredValue `json:"crc_errors,omitempty"`
+	HealthPct            *MeasuredValue `json:"health_pct,omitempty"`
+	AtaAttributes        []ATAAttribute `json:"ata_attributes,omitempty"`
+}
+
+// ATAAttribute representa un atributo SMART ATA individual.
+type ATAAttribute struct {
+	ID        uint8  `json:"id"`
+	IDHex     string `json:"id_hex"`
+	Name      string `json:"name,omitempty"`
+	Current   uint8  `json:"current"`
+	Worst     uint8  `json:"worst"`
+	Threshold uint8  `json:"threshold"`
+	RawHex    string `json:"raw_hex"`
 }
 
 type WindowsUpdate struct {

@@ -3,10 +3,13 @@ import type { MeasuredValue } from './disk-identity';
 // ---------------------------------------------------------------------------
 // Umbrales (configurables en un único sitio)
 // ---------------------------------------------------------------------------
-export const WEAR_CHANGE  = 90;  // % → Cambiar
-export const WEAR_WATCH   = 80;  // % → Vigilar
-export const TEMP_WATCH   = 70;  // °C → Vigilar
-export const SPARE_MARGIN = 10;  // puntos sobre el umbral para Vigilar
+export const WEAR_CHANGE       = 90;  // % → Cambiar
+export const WEAR_WATCH        = 80;  // % → Vigilar
+export const TEMP_WATCH        = 70;  // °C → Vigilar
+export const SPARE_MARGIN      = 10;  // puntos sobre el umbral para Vigilar
+export const HEALTH_PCT_CHANGE = 20;  // % vida restante → Cambiar
+export const HEALTH_PCT_WATCH  = 30;  // % vida restante → Vigilar
+export const TEMP_ATA_CHANGE   = 60;  // °C disco ATA → Vigilar (HDD/SSD sin rango de spare)
 
 // Bits del campo critical_warning (NVMe) ordenados de menor a mayor
 export const CW_BIT_TEXT: [number, string][] = [
@@ -24,6 +27,8 @@ export const CW_BIT_TEXT: [number, string][] = [
 export interface DiskReading {
   health?:                    string;
   predict_failure?:           boolean;
+  predict_failure_attr?:      string | null;
+  bus?:                       string | null;
   temperature_c?:             MeasuredValue | null;
   wear_pct?:                  MeasuredValue | null;
   power_on_hours?:            MeasuredValue | null;
@@ -35,6 +40,13 @@ export interface DiskReading {
   media_errors?:              MeasuredValue | null;
   data_units_read_gb?:        MeasuredValue | null;
   data_units_written_gb?:     MeasuredValue | null;
+  // Campos ATA SMART (SATA/USB)
+  reallocated_sectors?:       MeasuredValue | null;
+  reallocated_events?:        MeasuredValue | null;
+  pending_sectors?:           MeasuredValue | null;
+  uncorrectable_sectors?:     MeasuredValue | null;
+  crc_errors?:                MeasuredValue | null;
+  health_pct?:                MeasuredValue | null;
 }
 
 export type VerdictLevel = 'cambiar' | 'vigilar' | 'sano' | 'sin_datos';
@@ -66,6 +78,12 @@ function hasSufficientData(reading: DiskReading): boolean {
     reading.media_errors,
     reading.data_units_read_gb,
     reading.data_units_written_gb,
+    reading.reallocated_sectors,
+    reading.reallocated_events,
+    reading.pending_sectors,
+    reading.uncorrectable_sectors,
+    reading.crc_errors,
+    reading.health_pct,
   ].some(mv => mv?.status === 'ok' && mv.value != null);
 }
 
@@ -112,8 +130,29 @@ export function diskVerdict(
     cambiar.push(`Estado de salud: ${h}`);
   }
 
+  const predictFailAttr = reading.predict_failure_attr;
   if (reading.predict_failure === true) {
-    cambiar.push('El disco predice un fallo inminente');
+    const motivo = predictFailAttr
+      ? `El disco predice un fallo inminente (${predictFailAttr})`
+      : 'El disco predice un fallo inminente';
+    cambiar.push(motivo);
+  }
+
+  // ── Reglas Cambiar ATA ────────────────────────────────────────────────────
+  const uncorrectable = okVal(reading.uncorrectable_sectors);
+  if (uncorrectable !== null && uncorrectable > 0) {
+    cambiar.push(`Sectores incorregibles: ${uncorrectable}`);
+  }
+
+  const healthPct = okVal(reading.health_pct);
+  if (healthPct !== null && healthPct <= HEALTH_PCT_CHANGE) {
+    cambiar.push(`Vida restante crítica (${healthPct} %)`);
+  }
+
+  const pendNow = okVal(reading.pending_sectors);
+  const pendPrev = prevReading ? okVal(prevReading.pending_sectors) : null;
+  if (pendNow !== null && pendPrev !== null && pendNow > pendPrev) {
+    cambiar.push(`Sectores pendientes en aumento (${pendPrev} → ${pendNow})`);
   }
 
   // ── Reglas Vigilar ────────────────────────────────────────────────────────
@@ -132,7 +171,10 @@ export function diskVerdict(
   }
 
   const temp = okVal(reading.temperature_c);
-  if (temp !== null && temp >= TEMP_WATCH) {
+  const tempThreshold = (reading.bus === 'sata' || reading.bus === 'usb' || reading.bus === 'usb_sat')
+    ? TEMP_ATA_CHANGE
+    : TEMP_WATCH;
+  if (temp !== null && temp >= tempThreshold) {
     vigilar.push(`Temperatura elevada (${temp} °C)`);
   }
 
@@ -142,6 +184,29 @@ export function diskVerdict(
 
   if (spare !== null && spareThres !== null && spare >= spareThres && spare <= spareThres + SPARE_MARGIN) {
     vigilar.push(`Reservas bajas (${spare} %, umbral + margen: ${spareThres + SPARE_MARGIN} %)`);
+  }
+
+  // ── Reglas Vigilar ATA ────────────────────────────────────────────────────
+  const reallocated = okVal(reading.reallocated_sectors);
+  if (reallocated !== null && reallocated > 0) {
+    vigilar.push(`Sectores reasignados: ${reallocated}`);
+  }
+
+  if (pendNow !== null && pendNow > 0 && !(pendPrev !== null && pendNow > pendPrev)) {
+    // Solo vigilar si no ha subido (si ha subido ya está en Cambiar)
+    vigilar.push(`Sectores pendientes: ${pendNow}`);
+  }
+
+  if (healthPct !== null && healthPct > HEALTH_PCT_CHANGE && healthPct <= HEALTH_PCT_WATCH) {
+    vigilar.push(`Vida restante baja (${healthPct} %)`);
+  }
+
+  const crcNow = okVal(reading.crc_errors);
+  const crcPrev = prevReading ? okVal(prevReading.crc_errors) : null;
+  if (crcNow !== null && crcPrev !== null && crcNow > crcPrev) {
+    vigilar.push(`Errores CRC en aumento (${crcPrev} → ${crcNow}) — revisar cable SATA`);
+  } else if (crcNow !== null && crcNow > 0 && crcPrev === null) {
+    vigilar.push(`Errores CRC: ${crcNow} — revisar cable SATA`);
   }
 
   // ── Nivel = el peor; motivos = todos ─────────────────────────────────────

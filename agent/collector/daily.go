@@ -91,7 +91,11 @@ func collectDiskHealth() []report.DiskHealth {
 		failByInstance[strings.ToLower(f.InstanceName)] = f.PredictFailure
 	}
 
-	const busTypeNVMe = 17
+	const (
+		busTypeNVMe = 17
+		busTypeSATA = 7
+		busTypeUSB  = 15
+	)
 
 	out := make([]report.DiskHealth, 0, len(disks))
 	for _, d := range disks {
@@ -130,25 +134,63 @@ func collectDiskHealth() []report.DiskHealth {
 				serial = realSerial
 			}
 		}
+
+		busLabel := busTypeName(d.BusType)
 		dh := report.DiskHealth{
 			Serial:         serial,
 			SerialWindows:  serialWindows,
 			NvmeModel:      nvmeModel,
+			Bus:            busLabel,
 			Health:         health,
 			PredictFailure: predictFail,
 			TemperatureC:   report.MeasuredValueStatus("absent"),
 			WearPct:        report.MeasuredValueStatus("absent"),
 		}
 
-		if d.BusType == busTypeNVMe && d.DeviceId != "" {
+		switch {
+		case d.BusType == busTypeNVMe && d.DeviceId != "":
 			// NVMe: estándar Windows → Intel RST miniport → MSFT fallback.
 			if !setNvmeHealth(&dh, d.DeviceId, serial) && d.ObjectId != "" {
 				setMSFTCounters(&dh, d.ObjectId, serial, true)
 			}
-		} else if d.ObjectId != "" {
+
+		case d.BusType == busTypeSATA && d.DeviceId != "":
+			// SATA nativo: SMART_RCV_DRIVE_DATA.
+			fields, model, err := ReadATASMARTDirect(d.DeviceId)
+			if err == nil {
+				fillATAData(&dh, fields, model, "ata_smart_direct")
+			} else if isAccessDenied(err) {
+				log.Printf("aviso daily: SATA SMART disco %s: acceso denegado", serial)
+				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+				dh.WearPct = report.MeasuredValueStatus("inaccessible")
+			} else {
+				log.Printf("aviso daily: SATA SMART disco %s: %v; fallback MSFT", serial, err)
+				if d.ObjectId != "" {
+					setMSFTCounters(&dh, d.ObjectId, serial, false)
+				}
+			}
+
+		case d.BusType == busTypeUSB && d.DeviceId != "":
+			// USB SAT: ATA PASS-THROUGH (12 bytes; fallback 16 bytes).
+			fields, model, err := ReadATASMARTUSB(d.DeviceId)
+			if err == nil {
+				fillATAData(&dh, fields, model, "ata_smart_usb_sat")
+			} else if isAccessDenied(err) {
+				log.Printf("aviso daily: USB SMART disco %s: acceso denegado", serial)
+				dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
+				dh.WearPct = report.MeasuredValueStatus("inaccessible")
+			} else {
+				log.Printf("aviso daily: USB SMART disco %s: %v; sin datos SMART", serial, err)
+				dh.TemperatureC = report.MeasuredValueStatus("not_supported")
+				dh.WearPct = report.MeasuredValueStatus("not_supported")
+			}
+
+		case d.ObjectId != "":
+			// Otros bus (SAS, iSCSI, etc.): fallback MSFT.
 			setMSFTCounters(&dh, d.ObjectId, serial, false)
-		} else if failPredDenied {
-			// ObjectId vacío porque no hay privilegios SMART suficientes.
+
+		case failPredDenied:
+			// ObjectId vacío por falta de privilegios.
 			dh.TemperatureC = report.MeasuredValueStatus("inaccessible")
 			dh.WearPct = report.MeasuredValueStatus("inaccessible")
 		}
@@ -257,6 +299,56 @@ func setMSFTCounters(dh *report.DiskHealth, objectId, serial string, nvmeFallbac
 	}
 	if rc.PowerOnHours > 0 {
 		dh.PowerOnHours = report.MeasuredValueOKPtr(int(rc.PowerOnHours))
+	}
+}
+
+// busTypeName convierte el BusType de MSFT_PhysicalDisk a etiqueta de texto.
+func busTypeName(bt uint16) string {
+	switch bt {
+	case 7:
+		return "sata"
+	case 15:
+		return "usb"
+	case 17:
+		return "nvme"
+	case 8:
+		return "raid"
+	case 11:
+		return "sas"
+	default:
+		return ""
+	}
+}
+
+// fillATAData rellena dh con los campos SMART ATA y el modelo/fuente.
+func fillATAData(dh *report.DiskHealth, f ataSmartFields, model, source string) {
+	dh.Model = model
+	dh.SmartSource = source
+	if f.Temperature != nil {
+		dh.TemperatureC = *f.Temperature
+	} else {
+		dh.TemperatureC = report.MeasuredValueStatus("absent")
+	}
+	// WearPct: para ATA usamos HealthPct (% restante → desgaste = 100-HealthPct)
+	if f.HealthPct != nil && f.HealthPct.Value != nil {
+		dh.WearPct = report.MeasuredValueOK(100 - *f.HealthPct.Value)
+		dh.HealthPct = f.HealthPct
+	} else {
+		dh.WearPct = report.MeasuredValueStatus("not_supported")
+	}
+	dh.PowerOnHours   = f.PowerOnHours
+	dh.PowerCycles    = f.PowerCycles
+	dh.DataUnitsWrittenGB = f.DataWrittenGB
+	dh.DataUnitsReadGB    = f.DataReadGB
+	dh.ReallocatedSectors   = f.ReallocatedSectors
+	dh.ReallocatedEvents    = f.ReallocatedEvents
+	dh.PendingSectors       = f.PendingSectors
+	dh.UncorrectableSectors = f.UncorrectableSectors
+	dh.CRCErrors            = f.CRCErrors
+	dh.AtaAttributes        = f.Attributes
+	if f.PredictFailure {
+		dh.PredictFailure    = true
+		dh.PredictFailureAttr = f.PredictFailureAttr
 	}
 }
 

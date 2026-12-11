@@ -789,6 +789,16 @@ export default async function EquipoPage({
                   const srcLabel = d.smart_source ? smartSourceLabel(d.smart_source as string) : null;
                   const isNvme   = (srcLabel?.startsWith('NVMe') ?? false)
                                 || (d as { type?: string }).type === 'NVMe';
+                  const isATA    = d.bus === 'sata' || d.bus === 'usb' || d.bus === 'usb_sat';
+                  const isUSB    = d.bus === 'usb' || d.bus === 'usb_sat';
+                  const ataAttrs = isATA ? (d.ata_attributes ?? []) : [];
+
+                  const reallocR  = fmtMV(d.reallocated_sectors,   v => grpN(v));
+                  const reallocEvR= fmtMV(d.reallocated_events,    v => grpN(v));
+                  const pendingR  = fmtMV(d.pending_sectors,       v => grpN(v));
+                  const uncorrR   = fmtMV(d.uncorrectable_sectors, v => grpN(v));
+                  const crcR      = fmtMV(d.crc_errors,            v => grpN(v));
+                  const hpctR     = fmtMV(d.health_pct,            v => `${v} %`);
 
                   const spareColR = isNvme
                     ? spareR
@@ -813,7 +823,10 @@ export default async function EquipoPage({
                         </div>
                         {/* Modelo + serial (sin truncar) */}
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ wordBreak: 'break-word' }}>{model}</div>
+                          <div style={{ wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span>{model}</span>
+                            {isUSB && <span style={{ fontSize: '10px', color: MIX.sec, border: `1px solid ${MIX.border}`, padding: '1px 4px', borderRadius: '3px', whiteSpace: 'nowrap' }}>USB</span>}
+                          </div>
                           {serial && <div style={{ fontSize: '11px', color: MIX.sec, wordBreak: 'break-word', marginTop: '1px' }}>{serial}</div>}
                         </div>
                         <div style={{ textAlign: 'right', color: tempColor }} title={tempR.title}>{tempR.text}</div>
@@ -845,6 +858,52 @@ export default async function EquipoPage({
                             <span>Aviso crítico NVMe</span>
                             <span style={{ color: cwColor }}>{cwText}</span>
                           </div>
+                        )}
+                        {isATA && ([
+                          ['Sect. reasignados', reallocR],
+                          ['Eventos reasig.',   reallocEvR],
+                          ['Sect. pendientes',  pendingR],
+                          ['Sect. incorreg.',   uncorrR],
+                          ['Errores CRC',       crcR],
+                          ['Vida restante',     hpctR],
+                        ] as [string, ReturnType<typeof fmtMV>][]).filter(([, r]) => r.text !== '—').map(([label, r]) => (
+                          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <span>{label}</span>
+                            <span style={{ color: r.color }} title={r.title}>{r.text}</span>
+                          </div>
+                        ))}
+                        {isATA && ataAttrs.length > 0 && (
+                          <details style={{ gridColumn: '1/-1', borderTop: `1px solid ${MIX.border}`, paddingTop: '6px', marginTop: '2px' }}>
+                            <summary style={{ cursor: 'pointer', color: MIX.sec, fontSize: '11px', userSelect: 'none', marginBottom: '6px' }}>
+                              Atributos SMART ({ataAttrs.length})
+                            </summary>
+                            <div style={{ overflowX: 'auto' }}>
+                              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', color: MIX.sec }}>
+                                <thead>
+                                  <tr style={{ borderBottom: `1px solid ${MIX.border}` }}>
+                                    {['ID', 'Cur', 'Peo', 'Umbral', 'Raw', 'Nombre'].map(h => (
+                                      <th key={h} style={{ padding: '2px 6px', textAlign: 'left', fontWeight: 500, whiteSpace: 'nowrap' }}>{h}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {ataAttrs.map(attr => {
+                                    const isFail = attr.threshold > 0 && attr.current <= attr.threshold;
+                                    return (
+                                      <tr key={attr.id_hex} style={{ borderBottom: `1px solid ${MIX.border}22` }}>
+                                        <td style={{ padding: '2px 6px', fontFamily: 'monospace', color: isFail ? MIX.red : MIX.text }}>{attr.id_hex}</td>
+                                        <td style={{ padding: '2px 6px', textAlign: 'right', color: isFail ? MIX.red : MIX.text }}>{attr.current}</td>
+                                        <td style={{ padding: '2px 6px', textAlign: 'right' }}>{attr.worst}</td>
+                                        <td style={{ padding: '2px 6px', textAlign: 'right' }}>{attr.threshold}</td>
+                                        <td style={{ padding: '2px 6px', fontFamily: 'monospace' }}>{attr.raw_hex}</td>
+                                        <td style={{ padding: '2px 6px', color: isFail ? MIX.red : undefined }}>{attr.name ?? ''}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </details>
                         )}
                         {srcLabel && (
                           <div style={{ gridColumn: '1/-1', display: 'flex', justifyContent: 'space-between', gap: '8px', borderTop: `1px solid ${MIX.border}`, paddingTop: '6px', marginTop: '2px' }}>

@@ -4,7 +4,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN } from '../src/lib/disk-verdict.js';
+import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, HEALTH_PCT_CHANGE, HEALTH_PCT_WATCH, TEMP_ATA_CHANGE } from '../src/lib/disk-verdict.js';
 import type { DiskReading } from '../src/lib/disk-verdict.js';
 
 function ok(value: number) { return { value, status: 'ok' as const }; }
@@ -146,5 +146,91 @@ describe('diskVerdict — nivel peor cuando hay reglas mixtas', () => {
     });
     assert.equal(r.level, 'cambiar');
     assert.ok(r.reasons.length >= 3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests ATA SMART (SATA/USB)
+// ---------------------------------------------------------------------------
+
+const BASE_ATA: DiskReading = {
+  health:            'Healthy',
+  predict_failure:   false,
+  bus:               'sata',
+  temperature_c:     ok(35),
+  reallocated_sectors: ok(0),
+  pending_sectors:   ok(0),
+  uncorrectable_sectors: ok(0),
+  crc_errors:        ok(0),
+};
+
+describe('diskVerdict ATA — Cambiar', () => {
+  test('uncorrectable_sectors > 0 → cambiar', () => {
+    const r = diskVerdict({ ...BASE_ATA, uncorrectable_sectors: ok(1) });
+    assert.equal(r.level, 'cambiar');
+    assert.ok(r.reasons.some(s => s.includes('incorregibles')));
+  });
+
+  test(`health_pct <= ${HEALTH_PCT_CHANGE} → cambiar`, () => {
+    const r = diskVerdict({ ...BASE_ATA, health_pct: ok(HEALTH_PCT_CHANGE) });
+    assert.equal(r.level, 'cambiar');
+    assert.ok(r.reasons.some(s => s.includes('Vida restante crítica')));
+  });
+
+  test('pending_sectors en aumento → cambiar', () => {
+    const prev: DiskReading = { ...BASE_ATA, pending_sectors: ok(2) };
+    const r = diskVerdict({ ...BASE_ATA, pending_sectors: ok(5) }, prev);
+    assert.equal(r.level, 'cambiar');
+    assert.ok(r.reasons.some(s => s.includes('pendientes en aumento')));
+  });
+
+  test('predict_failure con atributo nombrado → motivo incluye nombre', () => {
+    const r = diskVerdict({ ...BASE_ATA, predict_failure: true, predict_failure_attr: 'Atributo C5h (Current Pending Sector Count)' });
+    assert.equal(r.level, 'cambiar');
+    assert.ok(r.reasons.some(s => s.includes('C5h')));
+  });
+});
+
+describe('diskVerdict ATA — Vigilar', () => {
+  test('reallocated_sectors > 0 → vigilar', () => {
+    const r = diskVerdict({ ...BASE_ATA, reallocated_sectors: ok(3) });
+    assert.equal(r.level, 'vigilar');
+    assert.ok(r.reasons.some(s => s.includes('reasignados')));
+  });
+
+  test(`health_pct <= ${HEALTH_PCT_WATCH} y > ${HEALTH_PCT_CHANGE} → vigilar`, () => {
+    const r = diskVerdict({ ...BASE_ATA, health_pct: ok(HEALTH_PCT_WATCH) });
+    assert.equal(r.level, 'vigilar');
+    assert.ok(r.reasons.some(s => s.includes('Vida restante baja')));
+  });
+
+  test(`health_pct justo por encima de cambiar (${HEALTH_PCT_CHANGE + 1}) → vigilar si <= watch`, () => {
+    const r = diskVerdict({ ...BASE_ATA, health_pct: ok(HEALTH_PCT_CHANGE + 1) });
+    assert.equal(r.level, 'vigilar');
+  });
+
+  test('errores CRC en aumento → vigilar con motivo cable SATA', () => {
+    const prev: DiskReading = { ...BASE_ATA, crc_errors: ok(0) };
+    const r = diskVerdict({ ...BASE_ATA, crc_errors: ok(5) }, prev);
+    assert.equal(r.level, 'vigilar');
+    assert.ok(r.reasons.some(s => s.includes('cable SATA')));
+  });
+
+  test(`temperatura SATA >= ${TEMP_ATA_CHANGE} → vigilar`, () => {
+    const r = diskVerdict({ ...BASE_ATA, temperature_c: ok(TEMP_ATA_CHANGE) });
+    assert.equal(r.level, 'vigilar');
+    assert.ok(r.reasons.some(s => s.includes('Temperatura')));
+  });
+});
+
+describe('diskVerdict ATA — Sano', () => {
+  test('disco SATA sano → sano', () => {
+    const r = diskVerdict({ ...BASE_ATA, health_pct: ok(95) });
+    assert.equal(r.level, 'sano');
+  });
+
+  test('health_pct > HEALTH_PCT_WATCH → sano', () => {
+    const r = diskVerdict({ ...BASE_ATA, health_pct: ok(HEALTH_PCT_WATCH + 1) });
+    assert.equal(r.level, 'sano');
   });
 });

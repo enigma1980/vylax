@@ -454,7 +454,8 @@ export interface DeviceDetail {
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
   physicalDisks:    Array<{
     model?: string; serial?: string; serial_windows?: string; nvme_model?: string;
-    health?: string; predict_failure?: boolean;
+    bus?: string;
+    health?: string; predict_failure?: boolean; predict_failure_attr?: string;
     temperature_c?: { value?: number; status: string };
     wear_pct?: { value?: number; status: string };
     power_on_hours?: { value?: number; status: string };
@@ -467,10 +468,22 @@ export interface DeviceDetail {
     data_units_read_gb?: { value?: number; status: string };
     data_units_written_gb?: { value?: number; status: string };
     smart_source?: string;
+    reallocated_sectors?: { value?: number; status: string };
+    reallocated_events?: { value?: number; status: string };
+    pending_sectors?: { value?: number; status: string };
+    uncorrectable_sectors?: { value?: number; status: string };
+    crc_errors?: { value?: number; status: string };
+    health_pct?: { value?: number; status: string };
+    ata_attributes?: Array<{
+      id: number; id_hex: string; name?: string;
+      current: number; worst: number; threshold: number; raw_hex: string;
+    }>;
   }> | null;
   /** Penúltima lectura de disk_daily_readings por disco (clave: serial o serial_windows) */
   diskPrevReadings: Record<string, {
     media_errors?: { value?: number; status: string } | null;
+    pending_sectors?: { value?: number; status: string } | null;
+    crc_errors?: { value?: number; status: string } | null;
   }>;
   batteries: {
     status: string;
@@ -580,9 +593,10 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
   // Se toman las 2 últimas fechas y se devuelve la más antigua como "prev"
   const diskPrevRows = await db.execute<{
     registry_id: string; serial: string | null; serial_windows: string | null;
-    media_errors: unknown;
+    media_errors: unknown; pending_sectors: unknown; crc_errors: unknown;
   }>(sql`
-    SELECT r.id AS registry_id, r.serial, r.serial_windows, d.media_errors
+    SELECT r.id AS registry_id, r.serial, r.serial_windows,
+           d.media_errors, d.pending_sectors, d.crc_errors
     FROM disk_daily_readings d
     JOIN physical_disk_registry r ON r.id = d.registry_id
     WHERE d.device_id       = ${deviceId}
@@ -614,9 +628,13 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
 
   // Construir mapa de lecturas previas indexado por serial (o serial_windows como fallback)
   const diskPrevReadings: DeviceDetail['diskPrevReadings'] = {};
-  for (const pr of diskPrevRows as Array<{ registry_id: string; serial: string | null; serial_windows: string | null; media_errors: unknown }>) {
+  for (const pr of diskPrevRows as Array<{ registry_id: string; serial: string | null; serial_windows: string | null; media_errors: unknown; pending_sectors: unknown; crc_errors: unknown }>) {
     const key = pr.serial ?? pr.serial_windows ?? pr.registry_id;
-    diskPrevReadings[key] = { media_errors: pr.media_errors as { value?: number; status: string } | null };
+    diskPrevReadings[key] = {
+      media_errors:    pr.media_errors    as { value?: number; status: string } | null,
+      pending_sectors: pr.pending_sectors as { value?: number; status: string } | null,
+      crc_errors:      pr.crc_errors      as { value?: number; status: string } | null,
+    };
   }
 
   return {

@@ -486,10 +486,14 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
     });
 
   // Registrar en physical_disk_registry + disk_daily_readings
+  // Los discos USB externos se excluyen: pueden conectarse y desconectarse libremente
+  // sin generar eventos de sustitución falsos.
   for (const d of normalizedDisks) {
+    if (d.bus === 'usb' || d.bus === 'usb_sat') continue;
+
     const serial       = normalizeSerial(d.serial);
     const serialWindows = isGenericSerial(d.serial_windows) ? null : d.serial_windows?.trim() ?? null;
-    const model         = normalizeModel(d.nvme_model ?? (d as unknown as { model?: string }).model);
+    const model         = normalizeModel(d.nvme_model ?? d.model);
 
     if (serial === null && serialWindows === null) {
       console.warn(`[daily] device=${deviceId}: disco sin serial válido omitido del registro`);
@@ -506,6 +510,7 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
       collectedDate,
       health:                  d.health ?? null,
       predictFailure:          d.predict_failure ?? null,
+      predictFailureAttr:      d.predict_failure_attr ?? null,
       temperatureC:            d.temperature_c ?? null,
       wearPct:                 d.wear_pct ?? null,
       powerOnHours:            d.power_on_hours ?? null,
@@ -518,11 +523,21 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
       dataUnitsReadGb:         d.data_units_read_gb ?? null,
       dataUnitsWrittenGb:      d.data_units_written_gb ?? null,
       smartSource:             d.smart_source ?? null,
+      bus:                     d.bus ?? null,
+      model:                   model,
+      reallocatedSectors:      d.reallocated_sectors ?? null,
+      reallocatedEvents:       d.reallocated_events ?? null,
+      pendingSectors:          d.pending_sectors ?? null,
+      uncorrectableSectors:    d.uncorrectable_sectors ?? null,
+      crcErrors:               d.crc_errors ?? null,
+      healthPct:               d.health_pct ?? null,
+      ataAttributes:           d.ata_attributes ?? null,
     }).onConflictDoUpdate({
       target: [diskDailyReadings.registryId, diskDailyReadings.collectedDate],
       set: {
         health:                  sql`excluded.health`,
         predictFailure:          sql`excluded.predict_failure`,
+        predictFailureAttr:      sql`excluded.predict_failure_attr`,
         temperatureC:            sql`excluded.temperature_c`,
         wearPct:                 sql`excluded.wear_pct`,
         powerOnHours:            sql`excluded.power_on_hours`,
@@ -535,6 +550,15 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
         dataUnitsReadGb:         sql`excluded.data_units_read_gb`,
         dataUnitsWrittenGb:      sql`excluded.data_units_written_gb`,
         smartSource:             sql`excluded.smart_source`,
+        bus:                     sql`excluded.bus`,
+        model:                   sql`excluded.model`,
+        reallocatedSectors:      sql`excluded.reallocated_sectors`,
+        reallocatedEvents:       sql`excluded.reallocated_events`,
+        pendingSectors:          sql`excluded.pending_sectors`,
+        uncorrectableSectors:    sql`excluded.uncorrectable_sectors`,
+        crcErrors:               sql`excluded.crc_errors`,
+        healthPct:               sql`excluded.health_pct`,
+        ataAttributes:           sql`excluded.ata_attributes`,
       },
     });
   }

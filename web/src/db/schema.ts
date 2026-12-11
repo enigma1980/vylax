@@ -395,6 +395,7 @@ export const diskDailyReadings = pgTable(
     collectedDate:          date('collected_date').notNull(), // 'YYYY-MM-DD' UTC
     health:                 text('health'),
     predictFailure:         boolean('predict_failure'),
+    predictFailureAttr:     text('predict_failure_attr'),
     temperatureC:           jsonb('temperature_c'),
     wearPct:                jsonb('wear_pct'),
     powerOnHours:           jsonb('power_on_hours'),
@@ -407,6 +408,15 @@ export const diskDailyReadings = pgTable(
     dataUnitsReadGb:        jsonb('data_units_read_gb'),
     dataUnitsWrittenGb:     jsonb('data_units_written_gb'),
     smartSource:            text('smart_source'),
+    bus:                    text('bus'),
+    model:                  text('model'),
+    reallocatedSectors:     jsonb('reallocated_sectors'),
+    reallocatedEvents:      jsonb('reallocated_events'),
+    pendingSectors:         jsonb('pending_sectors'),
+    uncorrectableSectors:   jsonb('uncorrectable_sectors'),
+    crcErrors:              jsonb('crc_errors'),
+    healthPct:              jsonb('health_pct'),
+    ataAttributes:          jsonb('ata_attributes'),
     createdAt:              tstz('created_at').notNull().defaultNow(),
   },
   (t) => [

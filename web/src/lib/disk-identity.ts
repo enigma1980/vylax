@@ -54,7 +54,13 @@ type FieldName =
   | 'unsafe_shutdowns'
   | 'media_errors'
   | 'data_units_read_gb'
-  | 'data_units_written_gb';
+  | 'data_units_written_gb'
+  | 'reallocated_sectors'
+  | 'reallocated_events'
+  | 'pending_sectors'
+  | 'uncorrectable_sectors'
+  | 'crc_errors'
+  | 'health_pct';
 
 const VALID_STATUSES = new Set([
   'ok', 'not_supported', 'inaccessible', 'absent', 'invalid',
@@ -69,6 +75,12 @@ const PLAUSIBLE_RANGE: Partial<Record<FieldName, [number, number]>> = {
   available_spare:           [0,   100],
   available_spare_threshold: [0,   100],
   critical_warning:          [0,   255],
+  reallocated_sectors:       [0,   10_000_000],
+  reallocated_events:        [0,   10_000_000],
+  pending_sectors:           [0,   10_000_000],
+  uncorrectable_sectors:     [0,   10_000_000],
+  crc_errors:                [0,   10_000_000],
+  health_pct:                [0,   100],
 };
 
 export function normalizeMeasuredValue(

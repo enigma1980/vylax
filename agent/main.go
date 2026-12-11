@@ -55,6 +55,8 @@ func main() {
 			cmdDump(os.Args[2:])
 		case "diag-nvme":
 			cmdDiagNvme()
+		case "diag-smart":
+			cmdDiagSmart()
 		default:
 			diagLogf("subcomando desconocido: %q", os.Args[1])
 			fmt.Fprintf(os.Stderr, "subcomando desconocido: %q\n", os.Args[1])
@@ -93,6 +95,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "                   [--initiated-by <usuario>]")
 	fmt.Fprintln(os.Stderr, "  dump [--quick] [--out <archivo>]                      Vuelca metricas por consola")
 	fmt.Fprintln(os.Stderr, "  diag-nvme                                             Diagnóstico Intel RST/VMD (admin)")
+	fmt.Fprintln(os.Stderr, "  diag-smart                                            Diagnóstico SMART ATA SATA/USB (admin)")
 }
 
 // setPriority establece la prioridad del proceso a BELOW_NORMAL.
@@ -732,6 +735,16 @@ func cmdDiagNvme() {
 		os.Exit(1)
 	}
 	collector.DiagNvme()
+}
+
+// ---- subcomando: diag-smart ----
+
+func cmdDiagSmart() {
+	if !client.IsElevated() {
+		fmt.Fprintln(os.Stderr, "diag-smart requiere privilegios de administrador.")
+		os.Exit(1)
+	}
+	collector.DiagSmart()
 }
 
 // ---- helpers ----
