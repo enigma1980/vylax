@@ -73,10 +73,11 @@ function okVal(mv: MeasuredValue | null | undefined): number | null {
 }
 
 function hasSufficientData(reading: DiskReading): boolean {
-  // Un estado de salud explícito (campo health no vacío) o un fallo predicho
-  // son información suficiente para evaluar el disco aunque no haya SMART.
-  if (reading.health != null && reading.health !== '') return true;
+  // Un estado problemático explícito (Unhealthy, Warning…) o predict_failure=true
+  // son suficientes aunque no haya SMART. "Healthy" solo NO es suficiente: sin
+  // ningún campo medido el disco debe quedar en "Sin datos" (nunca verde sin datos).
   if (reading.predict_failure === true) return true;
+  if (reading.health != null && reading.health !== '' && reading.health !== 'Healthy') return true;
   // Al menos un campo medido tiene status 'ok' con valor no nulo
   return [
     reading.temperature_c,

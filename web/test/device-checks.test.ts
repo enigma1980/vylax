@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { isOsSupported, getEolDate, normalizeWindowsName } from '../src/lib/os-support.js';
 import { effectiveDeviceType }          from '../src/lib/device-status.js';
 import { securityChecks, performanceChecks } from '../src/lib/device-checks.js';
+import { diskVerdict }                  from '../src/lib/disk-verdict.js';
 
 // ---------------------------------------------------------------------------
 // os-support
@@ -225,7 +226,10 @@ describe('performanceChecks', () => {
   const VOL_OK   = [{ mount: 'C:', free_bytes: 50_000_000_000, total_bytes: 100_000_000_000 }];
   const VOL_WARN = [{ mount: 'D:', free_bytes: 10_000_000_000, total_bytes: 100_000_000_000 }]; // 10 %
   const VOL_CRIT = [{ mount: 'E:', free_bytes:  3_000_000_000, total_bytes: 100_000_000_000 }]; // 3 %
-  const DISK_OK  = [{ serial: 'ABC', health: 'Healthy', predict_failure: false }];
+  // DISK_OK incluye una temperatura medida: sin al menos un campo SMART con valor,
+  // "Healthy" solo no es suficiente para declarar el disco sano (nunca verde sin datos).
+  const DISK_OK  = [{ serial: 'ABC', health: 'Healthy', predict_failure: false,
+                      temperature_c: { status: 'ok', value: 40 } }];
   const DISK_FAIL= [{ serial: 'XYZ', health: 'Unhealthy', predict_failure: false }];
 
   it('CPU 17 %, RAM 78 %, volúmenes y SMART ok → todo verde', () => {
@@ -289,5 +293,37 @@ describe('performanceChecks', () => {
     const critVols = r.details.filter(d => d.label.startsWith('Disco') && d.status === 'crit');
     assert.equal(critVols.length, 2);
     assert.equal(r.result.color, 'crit');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// diskVerdict — regla de datos suficientes
+// ---------------------------------------------------------------------------
+
+describe('diskVerdict', () => {
+  it('health "Healthy" sin datos SMART → sin_datos (nunca verde sin datos)', () => {
+    const v = diskVerdict({ health: 'Healthy', predict_failure: false });
+    assert.equal(v.level, 'sin_datos');
+  });
+
+  it('health "Unhealthy" sin datos SMART → cambiar', () => {
+    const v = diskVerdict({ health: 'Unhealthy', predict_failure: false });
+    assert.equal(v.level, 'cambiar');
+  });
+
+  it('health "Warning" sin datos SMART → vigilar', () => {
+    const v = diskVerdict({ health: 'Warning', predict_failure: false });
+    assert.equal(v.level, 'vigilar');
+  });
+
+  it('predict_failure=true sin datos SMART → cambiar', () => {
+    const v = diskVerdict({ predict_failure: true });
+    assert.equal(v.level, 'cambiar');
+  });
+
+  it('health "Healthy" + temperatura medida → sano', () => {
+    const v = diskVerdict({ health: 'Healthy', predict_failure: false,
+      temperature_c: { status: 'ok', value: 40 } });
+    assert.equal(v.level, 'sano');
   });
 });
