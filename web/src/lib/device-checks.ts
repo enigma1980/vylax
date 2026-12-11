@@ -1,6 +1,8 @@
 import { isOsSupported } from './os-support';
 import { diskVerdict } from './disk-verdict';
 import type { DiskReading } from './disk-verdict';
+import { batteryVerdict } from './battery-verdict';
+import type { BatteryVerdictInput } from './battery-verdict';
 
 export type CheckStatus = 'ok' | 'warn' | 'crit' | 'no-data';
 
@@ -126,12 +128,32 @@ function checkSmart(physicalDisks: unknown): CheckDetail | null {
   return { label: 'Salud de discos (SMART)', failLabel, status: worst };
 }
 
+/** Batteries: usa batteryVerdict para evaluar la primera batería disponible */
+function checkBattery(batteries: unknown): CheckDetail | null {
+  if (!batteries || typeof batteries !== 'object') return null;
+  const b = batteries as { status?: string; items?: unknown[] };
+  if (!b.status || b.status === 'absent') return null;
+  if (b.status === 'inaccessible' || b.status === 'not_supported') {
+    return { label: 'Batería', failLabel: 'Batería inaccesible', status: 'no-data' };
+  }
+  if (b.status !== 'ok' || !Array.isArray(b.items) || b.items.length === 0) {
+    return { label: 'Batería', failLabel: 'Batería sin datos', status: 'no-data' };
+  }
+  const item = b.items[0] as BatteryVerdictInput;
+  const v    = batteryVerdict(item);
+  if (v.level === 'cambiar')   return { label: 'Batería', failLabel: 'Batería: cambiar',    status: 'crit' };
+  if (v.level === 'vigilar')   return { label: 'Batería', failLabel: 'Batería: vigilar',    status: 'warn' };
+  if (v.level === 'sin_datos') return { label: 'Batería', failLabel: 'Batería sin datos',   status: 'no-data' };
+  return { label: 'Batería', failLabel: 'Batería sana', status: 'ok' };
+}
+
 export function performanceChecks(
   state: {
     cpuAvgPct?:        unknown;
     memoryUsedAvgPct?: unknown;
     volumes?:          unknown;
     physicalDisks?:    unknown;
+    batteries?:        unknown;
   },
 ): CheckRing {
   const details: CheckDetail[] = [
@@ -139,7 +161,9 @@ export function performanceChecks(
     checkRam(state.memoryUsedAvgPct),
     ...checkVolumes(state.volumes),
   ];
-  const smart = checkSmart(state.physicalDisks);
-  if (smart) details.push(smart);
+  const smart   = checkSmart(state.physicalDisks);
+  if (smart)   details.push(smart);
+  const battery = checkBattery(state.batteries);
+  if (battery) details.push(battery);
   return buildRing(details);
 }

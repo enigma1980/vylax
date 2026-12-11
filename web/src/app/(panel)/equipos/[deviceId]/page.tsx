@@ -7,6 +7,7 @@ import type { DeviceDetail, MetricPoint }            from '@/lib/dashboard';
 import { securityChecks, performanceChecks }         from '@/lib/device-checks';
 import { diskVerdict, WEAR_CHANGE, WEAR_WATCH, TEMP_WATCH, SPARE_MARGIN, CW_BIT_TEXT } from '@/lib/disk-verdict';
 import type { DiskReading }                          from '@/lib/disk-verdict';
+import { batteryVerdict, BATTERY_HEALTH_CHANGE, BATTERY_HEALTH_WATCH } from '@/lib/battery-verdict';
 import { BreadcrumbSetter }                          from './BreadcrumbSetter';
 import { PeriodSelect }                              from './PeriodSelect';
 import { DeviceActions }                             from './DeviceActions';
@@ -65,7 +66,8 @@ const EVENT_LABEL: Record<string, string> = {
   service_stopped:   'Servicio detenido',
   service_started:   'Servicio iniciado',
   started:           'Agente iniciado',
-  uninstall:         'Desinstalación',
+  uninstall:                   'Desinstalación',
+  battery_possible_replacement: 'Posible sustitución de batería',
 };
 
 const EVENT_DOT: Record<string, string> = {
@@ -83,7 +85,8 @@ const EVENT_DOT: Record<string, string> = {
   resume:            BLUE,
   service_stopped:   '#FBBF24',
   started:           GREEN,
-  uninstall:         '#F87171',
+  uninstall:                    '#F87171',
+  battery_possible_replacement: '#FBBF24',
 };
 
 const CHECK_COLOR: Record<string, string> = {
@@ -168,6 +171,17 @@ function fieldHighlightColor(
 }
 
 const DK_COLS = '20px 110px 1fr 72px 68px 80px 150px';
+
+function fmtWh(mwh: number): string {
+  return (mwh / 1000).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+const CHARGING_STATUS_LABEL: Record<string, string> = {
+  charging:    'Cargando',
+  discharging: 'Con batería',
+  ac:          'Conectado a corriente',
+  unknown:     'Desconocido',
+};
 
 function fmtMbEs(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '—';
@@ -310,6 +324,18 @@ function perfDetailRows(device: DeviceDetail): Array<{ name: string; value: stri
     const col     = healthy.length === pd.length ? 'ok' : 'crit';
     const n       = healthy.length;
     rows.push({ name: 'Salud de discos (SMART)', value: `${n} sano${n !== 1 ? 's' : ''}`, color: CHECK_COLOR[col] });
+  }
+
+  // Batería
+  const bats = device.batteries;
+  if (bats && bats.status !== 'absent') {
+    if (bats.status === 'inaccessible' || bats.status === 'not_supported') {
+      rows.push({ name: 'Batería', value: 'Sin acceso', color: CHECK_COLOR['no-data'] });
+    } else if (bats.status === 'ok' && Array.isArray(bats.items) && bats.items.length > 0) {
+      const v   = batteryVerdict(bats.items[0]);
+      const col = v.level === 'cambiar' ? 'crit' : v.level === 'vigilar' ? 'warn' : v.level === 'sin_datos' ? 'no-data' : 'ok';
+      rows.push({ name: 'Batería', value: VERDICT_LABEL[v.level] ?? v.level, color: CHECK_COLOR[col] });
+    }
   }
 
   return rows;
@@ -492,6 +518,7 @@ export default async function EquipoPage({
     memoryUsedAvgPct: device.memoryUsedAvgPct,
     volumes:          device.volumes,
     physicalDisks:    device.physicalDisks,
+    batteries:        device.batteries,
   });
 
   const secRows  = secDetailRows(device);
@@ -843,6 +870,161 @@ export default async function EquipoPage({
             </div>
           </section>
         )}
+
+        {/* ── Batería ──────────────────────────────────────────────────────── */}
+        {(() => {
+          const bats = device.batteries;
+          const effT  = device.effType ?? device.deviceTypeHint;
+
+          // Sobremesa / servidor / sin datos → absent no muestra nada
+          if (!bats || bats.status === 'absent') {
+            if (effT === 'laptop') {
+              return (
+                <section>
+                  <div style={{ ...card, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: '#94A3B8' }}>
+                    <span style={{ fontSize: '16px' }}>⚠</span>
+                    <span>No se ha detectado batería (¿quitada o tipo de equipo incorrecto?)</span>
+                  </div>
+                </section>
+              );
+            }
+            return null;
+          }
+
+          if (bats.status === 'inaccessible' || bats.status === 'not_supported') {
+            return (
+              <section>
+                <div style={card}>
+                  <h2 style={{ margin: '0 0 8px', fontSize: '16px', fontWeight: 600 }}>Batería</h2>
+                  <p style={{ margin: 0, fontSize: '13px', color: MIX.sec }}>No se ha podido leer la batería.</p>
+                </div>
+              </section>
+            );
+          }
+
+          if (bats.status !== 'ok' || !bats.items?.length) return null;
+
+          return (
+            <section style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {bats.items.map((bat, bi) => {
+                const verdict    = batteryVerdict(bat);
+                const vColor     = VERDICT_COLOR[verdict.level] ?? MIX.sec;
+                const vLabel     = VERDICT_LABEL[verdict.level] ?? verdict.level;
+                const healthPct  = verdict.healthPct ?? null;
+                const barColor   = verdict.level === 'cambiar' ? MIX.red
+                  : verdict.level === 'vigilar' ? MIX.amber : MIX.green;
+
+                const designMwh = bat.design_capacity_mwh?.status === 'ok' ? bat.design_capacity_mwh.value ?? null : null;
+                const fullMwh   = bat.full_charge_capacity_mwh?.status === 'ok' ? bat.full_charge_capacity_mwh.value ?? null : null;
+
+                type MV = { value?: number; status: string } | null | undefined;
+                const cyclesR   = fmtMV(bat.cycle_count as MV, v => grpN(v));
+                const voltageR  = fmtMV(bat.voltage_now_mv as MV, v => `${grpN(v)} mV`);
+
+                const chargingLabel = bat.charging_status
+                  ? (CHARGING_STATUS_LABEL[bat.charging_status] ?? bat.charging_status)
+                  : null;
+
+                const mfgDate = bat.manufacture_date?.status === 'ok' && bat.manufacture_date.value
+                  ? bat.manufacture_date.value : null;
+
+                return (
+                  <div key={bi} style={{ ...card, display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}>Batería</h2>
+                      <span style={{
+                        padding: '2px 10px', borderRadius: '999px', fontSize: '12px', fontWeight: 600,
+                        color: vColor, border: `1px solid ${vColor}`,
+                      }}>{vLabel}</span>
+                    </div>
+
+                    {verdict.reasons.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px' }}>
+                        {verdict.reasons.map((r, i) => <li key={i} style={{ color: vColor }}>{r}</li>)}
+                      </ul>
+                    )}
+
+                    {/* Barra de salud */}
+                    {healthPct != null && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: MIX.sec }}>
+                          <span>Salud</span>
+                          <span style={{ color: barColor, fontWeight: 600 }}>
+                            {healthPct.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}&nbsp;%
+                          </span>
+                        </div>
+                        <div style={{ height: '8px', background: '#1E293B', borderRadius: '999px', overflow: 'hidden' }}>
+                          <div style={{ height: '100%', width: `${Math.min(healthPct, 100)}%`, background: barColor, borderRadius: '999px' }} />
+                        </div>
+                        {designMwh != null && fullMwh != null && (
+                          <div style={{ fontSize: '12px', color: MIX.sec, textAlign: 'right' }}>
+                            {fmtWh(fullMwh)}&nbsp;/&nbsp;{fmtWh(designMwh)}&nbsp;Wh
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Detalles en cuadrícula */}
+                    <dl style={{
+                      margin: 0, display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: '10px 20px', fontSize: '13px',
+                    }}>
+                      {bat.name && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Nombre</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{bat.name}</dd>
+                        </div>
+                      )}
+                      {bat.manufacturer && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Fabricante</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{bat.manufacturer}</dd>
+                        </div>
+                      )}
+                      {bat.chemistry && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Química</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{bat.chemistry}</dd>
+                        </div>
+                      )}
+                      {chargingLabel && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Estado de carga</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{chargingLabel}</dd>
+                        </div>
+                      )}
+                      {cyclesR.text !== '—' && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Ciclos</dt>
+                          <dd style={{ margin: '2px 0 0', color: cyclesR.color }}>{cyclesR.text}</dd>
+                        </div>
+                      )}
+                      {voltageR.text !== '—' && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Voltaje</dt>
+                          <dd style={{ margin: '2px 0 0', color: voltageR.color }}>{voltageR.text}</dd>
+                        </div>
+                      )}
+                      {mfgDate && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Fabricación</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{mfgDate}</dd>
+                        </div>
+                      )}
+                      {bat.source && (
+                        <div>
+                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Fuente</dt>
+                          <dd style={{ margin: '2px 0 0' }}>{bat.source}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })()}
 
         {/* ── Sistema y red ─────────────────────────────────────────────────── */}
         <section>

@@ -1,0 +1,15 @@
+{
+  "schema_version": 14,
+  "agent_version": "1.0.0",
+  "sent_at": "2026-12-11T09:00:00Z",
+  "reports": [
+    {
+      "type": "daily",
+      "collected_at": "2026-12-11T09:00:00Z",
+      "batteries": {
+        "status": "absent"
+      },
+      "windows_update": { "last_check_days_ago": 1, "pending_updates": 0 }
+    }
+  ]
+}

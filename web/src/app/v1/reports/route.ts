@@ -11,6 +11,7 @@ import {
   agentEvents,
   physicalDiskRegistry,
   diskDailyReadings,
+  batteryDailyReadings,
 } from '@/db/schema';
 import { eq, sql, desc, and, inArray, ne } from 'drizzle-orm';
 import { authenticateDevice } from '@/lib/device-auth';
@@ -29,6 +30,10 @@ import {
   normalizeMeasuredValue,
   isGenericSerial,
 } from '@/lib/disk-identity';
+import {
+  normalizeBatteriesBlock,
+  type BatteryItem,
+} from '@/lib/battery-identity';
 
 const gunzipAsync = promisify(gunzip);
 
@@ -360,12 +365,91 @@ async function checkDiskReplacement(deviceId: string, orgId: string): Promise<vo
 }
 
 // ---------------------------------------------------------------------------
+// Detección de sustitución de batería
+// ---------------------------------------------------------------------------
+
+async function checkBatteryReplacement(
+  deviceId: string,
+  orgId:    string,
+  today:    string,
+  items:    BatteryItem[],
+): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+
+  // ¿Había alguna batería registrada antes de hoy para este equipo?
+  const anyPrevRows = await db.execute<{ name: string }>(sql`
+    SELECT name FROM battery_daily_readings
+    WHERE device_id       = ${deviceId}
+      AND organization_id = ${orgId}
+      AND collected_date  < ${today}
+    ORDER BY collected_date DESC
+    LIMIT 1
+  `);
+  const hadAnyBefore = (anyPrevRows as Array<{ name: string }>).length > 0;
+
+  for (const item of items) {
+    const prevRows = await db.execute<{
+      name: string;
+      manufacturer: string | null;
+      design_capacity_mwh: unknown;
+      full_charge_capacity_mwh: unknown;
+    }>(sql`
+      SELECT name, manufacturer, design_capacity_mwh, full_charge_capacity_mwh
+      FROM battery_daily_readings
+      WHERE device_id       = ${deviceId}
+        AND organization_id = ${orgId}
+        AND name            = ${item.name}
+        AND collected_date  < ${today}
+      ORDER BY collected_date DESC
+      LIMIT 1
+    `);
+
+    if ((prevRows as unknown[]).length === 0) {
+      // Nombre nuevo + el equipo tenía otra batería antes → sustitución
+      result.set(item.name, hadAnyBefore);
+      continue;
+    }
+
+    const p = (prevRows as Array<typeof prevRows[0]>)[0];
+    let isReplacement = false;
+
+    // ¿Cambió el fabricante?
+    if (item.manufacturer && p.manufacturer && item.manufacturer !== p.manufacturer) {
+      isReplacement = true;
+    }
+
+    type MV = { value?: number; status: string } | null;
+    const prevDesign = (p.design_capacity_mwh as MV)?.status === 'ok'
+      ? ((p.design_capacity_mwh as MV)!.value ?? null) : null;
+    const curDesign  = item.design_capacity_mwh?.status === 'ok'
+      ? (item.design_capacity_mwh.value ?? null) : null;
+    if (!isReplacement && prevDesign !== null && curDesign !== null && prevDesign > 0) {
+      if (Math.abs(curDesign - prevDesign) / prevDesign > 0.05) isReplacement = true;
+    }
+
+    const prevFull = (p.full_charge_capacity_mwh as MV)?.status === 'ok'
+      ? ((p.full_charge_capacity_mwh as MV)!.value ?? null) : null;
+    const curFull  = item.full_charge_capacity_mwh?.status === 'ok'
+      ? (item.full_charge_capacity_mwh.value ?? null) : null;
+    if (!isReplacement && prevFull !== null && curFull !== null && prevFull > 0) {
+      if (curFull > prevFull * 1.10) isReplacement = true;
+    }
+
+    result.set(item.name, isReplacement);
+  }
+
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // Procesador del informe diario
 // ---------------------------------------------------------------------------
 async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
   const normalizedDisks = normalizeDisks(r.physical_disks);
   const collectedAt     = new Date(r.collected_at);
   const collectedDate   = r.collected_at.slice(0, 10); // YYYY-MM-DD
+
+  const normalizedBatteries = r.batteries ? normalizeBatteriesBlock(r.batteries) : null;
 
   // Guardar en daily_reports y deviceCurrentState con datos normalizados
   await db.insert(dailyReports).values({
@@ -383,6 +467,7 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
       organizationId: orgId,
       physicalDisks:  normalizedDisks.length > 0 ? normalizedDisks : null,
       windowsUpdate:  r.windows_update ?? null,
+      batteries:      normalizedBatteries,
       lastDailyAt:    collectedAt,
       lastReportAt:   new Date(),
       updatedAt:      new Date(),
@@ -392,6 +477,8 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
       set: {
         physicalDisks: sql`excluded.physical_disks`,
         windowsUpdate: sql`excluded.windows_update`,
+        // Preservar el valor anterior si el agente no envía baterías (agentes sin v1.4)
+        batteries:     sql`COALESCE(excluded.batteries, device_current_state.batteries)`,
         lastDailyAt:   sql`excluded.last_daily_at`,
         lastReportAt:  sql`excluded.last_report_at`,
         updatedAt:     sql`excluded.updated_at`,
@@ -454,6 +541,68 @@ async function processDaily(deviceId: string, orgId: string, r: DailyReport) {
 
   // Comprobar sustitución tras procesar todos los discos del día
   await checkDiskReplacement(deviceId, orgId);
+
+  // Guardar lecturas de batería
+  if (normalizedBatteries?.status === 'ok' && normalizedBatteries.items?.length) {
+    const replacementMap = await checkBatteryReplacement(
+      deviceId, orgId, collectedDate, normalizedBatteries.items,
+    );
+
+    for (const item of normalizedBatteries.items) {
+      const isReplacement = replacementMap.get(item.name) ?? false;
+
+      await db.insert(batteryDailyReadings).values({
+        deviceId,
+        organizationId:        orgId,
+        collectedDate,
+        name:                  item.name,
+        manufacturer:          item.manufacturer ?? null,
+        chemistry:             item.chemistry ?? null,
+        serial:                item.serial ?? null,
+        uniqueId:              item.unique_id ?? null,
+        identitySource:        item.identity_source ?? null,
+        designCapacityMwh:     item.design_capacity_mwh ?? null,
+        fullChargeCapacityMwh: item.full_charge_capacity_mwh ?? null,
+        cycleCount:            item.cycle_count ?? null,
+        voltageNowMv:          item.voltage_now_mv ?? null,
+        manufactureDate:       item.manufacture_date ?? null,
+        chargingStatus:        item.charging_status ?? null,
+        source:                item.source ?? null,
+        possibleReplacement:   isReplacement,
+      }).onConflictDoUpdate({
+        target: [batteryDailyReadings.deviceId, batteryDailyReadings.name, batteryDailyReadings.collectedDate],
+        set: {
+          manufacturer:          sql`excluded.manufacturer`,
+          chemistry:             sql`excluded.chemistry`,
+          serial:                sql`excluded.serial`,
+          uniqueId:              sql`excluded.unique_id`,
+          identitySource:        sql`excluded.identity_source`,
+          designCapacityMwh:     sql`excluded.design_capacity_mwh`,
+          fullChargeCapacityMwh: sql`excluded.full_charge_capacity_mwh`,
+          cycleCount:            sql`excluded.cycle_count`,
+          voltageNowMv:          sql`excluded.voltage_now_mv`,
+          manufactureDate:       sql`excluded.manufacture_date`,
+          chargingStatus:        sql`excluded.charging_status`,
+          source:                sql`excluded.source`,
+          possibleReplacement:   sql`excluded.possible_replacement`,
+        },
+      });
+
+      if (isReplacement) {
+        await db.insert(agentEvents).values({
+          deviceId,
+          organizationId: orgId,
+          eventType:      'battery_possible_replacement',
+          occurredAt:     collectedAt,
+          data:           {
+            source:        'server',
+            battery_name:  item.name,
+            manufacturer:  item.manufacturer ?? null,
+          },
+        }).onConflictDoNothing();
+      }
+    }
+  }
 }
 
 // inventory no tiene collected_at propio; se usa sent_at del sobre

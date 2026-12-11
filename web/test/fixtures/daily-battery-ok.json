@@ -1,0 +1,29 @@
+{
+  "schema_version": 14,
+  "agent_version": "1.0.0",
+  "sent_at": "2026-12-11T08:00:00Z",
+  "reports": [
+    {
+      "type": "daily",
+      "collected_at": "2026-12-11T08:00:00Z",
+      "batteries": {
+        "status": "ok",
+        "items": [
+          {
+            "name": "Batería 0",
+            "manufacturer": "SMP",
+            "chemistry": "LION",
+            "serial": "SMP20231201",
+            "design_capacity_mwh": { "value": 60000, "status": "ok" },
+            "full_charge_capacity_mwh": { "value": 55000, "status": "ok" },
+            "cycle_count": { "value": 120, "status": "ok" },
+            "voltage_now_mv": { "value": 11100, "status": "ok" },
+            "charging_status": "ac",
+            "source": "ioctl"
+          }
+        ]
+      },
+      "windows_update": { "last_check_days_ago": 1, "pending_updates": 0 }
+    }
+  ]
+}

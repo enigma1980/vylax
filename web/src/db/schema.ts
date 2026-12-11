@@ -231,6 +231,7 @@ export const deviceCurrentState = pgTable('device_current_state', {
   // De daily
   physicalDisks:   jsonb('physical_disks'),
   windowsUpdate:   jsonb('windows_update'),
+  batteries:       jsonb('batteries'),
 
   // De inventory
   osInfo:          jsonb('os_info'),
@@ -412,6 +413,42 @@ export const diskDailyReadings = pgTable(
     uniqueIndex('ddr_registry_date_idx').on(t.registryId, t.collectedDate),
     index('ddr_device_date_idx').on(t.deviceId, t.collectedDate),
     index('ddr_org_idx').on(t.organizationId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Lecturas diarias de batería (retención 13 meses)
+// ---------------------------------------------------------------------------
+export const batteryDailyReadings = pgTable(
+  'battery_daily_readings',
+  {
+    id:                    uuid('id').primaryKey().defaultRandom(),
+    deviceId:              uuid('device_id').notNull().references(() => devices.id),
+    organizationId:        uuid('organization_id').notNull().references(() => organizations.id),
+    collectedDate:         date('collected_date').notNull(),
+    // identidad
+    name:                  text('name').notNull(),
+    manufacturer:          text('manufacturer'),
+    chemistry:             text('chemistry'),
+    serial:                text('serial'),
+    uniqueId:              text('unique_id'),
+    identitySource:        text('identity_source'),
+    // medidas (jsonb { value?, status })
+    designCapacityMwh:     jsonb('design_capacity_mwh'),
+    fullChargeCapacityMwh: jsonb('full_charge_capacity_mwh'),
+    cycleCount:            jsonb('cycle_count'),
+    voltageNowMv:          jsonb('voltage_now_mv'),
+    manufactureDate:       jsonb('manufacture_date'), // { value?: string; status: string }
+    // estado
+    chargingStatus:        text('charging_status'),
+    source:                text('source'),
+    possibleReplacement:   boolean('possible_replacement').notNull().default(false),
+    createdAt:             tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('bdr_device_name_date_idx').on(t.deviceId, t.name, t.collectedDate),
+    index('bdr_device_date_idx').on(t.deviceId, t.collectedDate),
+    index('bdr_org_idx').on(t.organizationId),
   ],
 );
 

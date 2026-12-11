@@ -472,6 +472,24 @@ export interface DeviceDetail {
   diskPrevReadings: Record<string, {
     media_errors?: { value?: number; status: string } | null;
   }>;
+  batteries: {
+    status: string;
+    items?: Array<{
+      name: string;
+      manufacturer?: string;
+      chemistry?: string;
+      serial?: string;
+      unique_id?: string;
+      identity_source?: string;
+      design_capacity_mwh?: { value?: number; status: string } | null;
+      full_charge_capacity_mwh?: { value?: number; status: string } | null;
+      cycle_count?: { value?: number; status: string } | null;
+      voltage_now_mv?: { value?: number; status: string } | null;
+      manufacture_date?: { value?: string; status: string } | null;
+      charging_status?: string;
+      source?: string;
+    }>;
+  } | null;
   loggedOnUser:     string | null;
   agentMemBytes:    number | null;
   agentCpuPct:      number | null;
@@ -517,6 +535,7 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
       antivirus:        deviceCurrentState.antivirus,
       windowsUpdate:    deviceCurrentState.windowsUpdate,
       physicalDisks:    deviceCurrentState.physicalDisks,
+      batteries:        deviceCurrentState.batteries,
       osInfo:           deviceCurrentState.osInfo,
       loggedOnUser:     deviceCurrentState.loggedOnUser,
       agentMemBytes:    deviceCurrentState.agentMemBytes,
@@ -622,6 +641,7 @@ export async function getDevice(orgId: string, deviceId: string): Promise<Device
     antivirus:        r.antivirus as DeviceDetail['antivirus'],
     windowsUpdate:    r.windowsUpdate as DeviceDetail['windowsUpdate'],
     physicalDisks:    (() => { const pd = parseJsonbArray(r.physicalDisks); return pd.length > 0 ? pd as DeviceDetail['physicalDisks'] : null; })(),
+    batteries:        r.batteries as DeviceDetail['batteries'] ?? null,
     diskPrevReadings,
     loggedOnUser:     r.loggedOnUser ?? null,
     agentMemBytes:    r.agentMemBytes ?? null,

@@ -27,6 +27,7 @@ function vol(mount: string, label: string, totalGb: number, usedPct: number) {
 
 function minsAgo(n: number) { return new Date(Date.now() - n * 60_000); }
 function daysAgo(n: number) { return new Date(Date.now() - n * 86_400_000); }
+function isoDate(daysBack = 0) { return new Date(Date.now() - daysBack * 86_400_000).toISOString().slice(0, 10); }
 
 function wuState(daysSince: number, pending = 0) {
   return { last_installed_at: daysAgo(daysSince).toISOString(), pending_count: pending };
@@ -95,7 +96,7 @@ async function main() {
     'SRV-CLINICA', 'PC-RECEPCION', 'PC-CONSULTA1', 'PC-CONSULTA2', 'SRV-NORTE', 'PC-NORTE1',
     'SRV-MARTI', 'PC-ADMIN', 'PC-RECEP', 'LAPTOP-MARTI',
     'DEMO-SANO', 'DEMO-VIGILAR', 'DEMO-CAMBIAR', 'DEMO-SINDATOS',
-    'SRV-VALL', 'PC-OFICINA1', 'PC-OFICINA2', 'LAPTOP-VAL1', 'LAPTOP-VAL2', 'LAPTOP-VAL3',
+    'SRV-VALL', 'PC-OFICINA1', 'PC-OFICINA2', 'LAPTOP-VAL1', 'LAPTOP-VAL2', 'LAPTOP-VAL3', 'LAPTOP-VAL4', 'LAPTOP-VAL5',
     'PC-NUEVO-RECEPCION', 'SRV-NUEVO-SERVIDOR',
   ];
 
@@ -121,7 +122,7 @@ async function main() {
   ])];
 
   if (devIds.length > 0) {
-    // disk_daily_readings y physical_disk_registry van primero (FK → devices)
+    // lecturas diarias de disco y batería van primero (FK → devices)
     await tx.delete(schema.diskDailyReadings).where(inArray(schema.diskDailyReadings.deviceId, devIds));
     await tx.delete(schema.physicalDiskRegistry).where(
       or(
@@ -129,6 +130,7 @@ async function main() {
         inArray(schema.physicalDiskRegistry.previousDeviceId, devIds),
       ),
     );
+    await tx.delete(schema.batteryDailyReadings).where(inArray(schema.batteryDailyReadings.deviceId, devIds));
     await tx.delete(schema.metrics5min).where(inArray(schema.metrics5min.deviceId, devIds));
     await tx.delete(schema.dailyReports).where(inArray(schema.dailyReports.deviceId, devIds));
     await tx.delete(schema.agentEvents).where(inArray(schema.agentEvents.deviceId, devIds));
@@ -291,7 +293,8 @@ async function main() {
     { organizationId: org.id, clientId: marti.id, siteId: martiSede.id, hostname: 'LAPTOP-MARTI', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoA', lastSeenAt: minsAgo(10), agentVersion: '1.0.0' },
   ]).returning();
 
-  const martiDcsData = [
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const martiDcsData: any[] = [
     // SRV-MARTI: ok
     {
       cpuAvgPct: 35, memoryUsedAvgPct: 60, ramTotalBytes: gb(32),
@@ -326,7 +329,7 @@ async function main() {
       agentVersion: '1.0.0', agentMemBytes: mb(18),
       physicalDisks: [basicDisk('Z3015HXR', 'ST500DM002-1BD142', 'HDD', { tempC: 48, wearPct: 65, hours: 32400 })],
     },
-    // LAPTOP-MARTI: batería
+    // LAPTOP-MARTI: batería sana (89.7 %)
     {
       cpuAvgPct: 30, memoryUsedAvgPct: 55, ramTotalBytes: gb(16),
       volumes: [vol('C:', 'Sistema', 512, 60)],
@@ -337,6 +340,7 @@ async function main() {
       agentVersion: '1.0.0', agentMemBytes: mb(22),
       onBattery: true, loggedOnUser: 'MARTI\\jmarti',
       physicalDisks: [nvmeDisk('S5GXNX0R7654B', 'Samsung SSD 980 Pro 1TB', { tempC: 43, wearPct: 12, hours: 2880, spare: 100 })],
+      batteries: { status: 'ok', items: [{ name: 'DELL BATT01', manufacturer: 'DELL', chemistry: 'LION', serial: 'DL20240410', design_capacity_mwh: { value: 58000, status: 'ok' }, full_charge_capacity_mwh: { value: 52000, status: 'ok' }, cycle_count: { value: 95, status: 'ok' }, voltage_now_mv: { value: 11250, status: 'ok' }, charging_status: 'discharging', source: 'ioctl' }] },
     },
   ];
 
@@ -350,6 +354,7 @@ async function main() {
       loggedOnUser: (s as { loggedOnUser?: string }).loggedOnUser ?? null,
       onBattery:    (s as { onBattery?: boolean }).onBattery ?? null,
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
+      batteries:    (s as { batteries?: unknown }).batteries ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     await tx.insert(schema.dailyReports).values({
@@ -386,9 +391,12 @@ async function main() {
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'LAPTOP-VAL1', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoE', lastSeenAt: daysAgo(1),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'LAPTOP-VAL2', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoF', lastSeenAt: daysAgo(2),  agentVersion: '1.0.0' },
     { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'LAPTOP-VAL3', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoG', lastSeenAt: daysAgo(3),  agentVersion: '1.0.0' },
+    { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'LAPTOP-VAL4', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoH', lastSeenAt: minsAgo(15), agentVersion: '1.0.0' },
+    { organizationId: org.id, clientId: vall.id, siteId: vallSede.id, hostname: 'LAPTOP-VAL5', status: 'active', deviceTypeHint: 'laptop', credentialHash: 'demoI', lastSeenAt: minsAgo(20), agentVersion: '1.0.0' },
   ]).returning();
 
-  const vallDcsData = [
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vallDcsData: any[] = [
     // SRV-VALL: ok
     {
       cpuAvgPct: 42, memoryUsedAvgPct: 55, ramTotalBytes: gb(64),
@@ -422,7 +430,7 @@ async function main() {
       agentVersion: '1.0.0', agentMemBytes: mb(19),
       physicalDisks: [basicDisk('Z8A0XBFT', 'ST500LM021-1KJ152', 'SSD', { tempC: 33, wearPct: 18, hours: 9360 })],
     },
-    // LAPTOP-VAL1
+    // LAPTOP-VAL1: batería sana (91.7 %)
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
       volumes: [vol('C:', 'Sistema', 512, 65)],
@@ -432,8 +440,9 @@ async function main() {
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
       physicalDisks: [nvmeDisk('S5GXNX0R7654C', 'Samsung SSD 980 1TB', { tempC: 41, wearPct: 9, hours: 1920, spare: 100 })],
+      batteries: { status: 'ok', items: [{ name: 'Batería 0', manufacturer: 'SMP', chemistry: 'LION', serial: 'SMP20230812', design_capacity_mwh: { value: 60000, status: 'ok' }, full_charge_capacity_mwh: { value: 55000, status: 'ok' }, cycle_count: { value: 120, status: 'ok' }, voltage_now_mv: { value: 11100, status: 'ok' }, charging_status: 'discharging', source: 'ioctl' }] },
     },
-    // LAPTOP-VAL2
+    // LAPTOP-VAL2: batería a vigilar (60 %)
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
       volumes: [vol('C:', 'Sistema', 512, 60)],
@@ -443,8 +452,9 @@ async function main() {
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
       physicalDisks: [nvmeDisk('210512H400DX', 'WDC PC SN750 WDS512G1X0E', { tempC: 39, wearPct: 11, hours: 2160, spare: 100 })],
+      batteries: { status: 'ok', items: [{ name: 'Batería 0', manufacturer: 'LGC', chemistry: 'LION', serial: 'LGC20210506', design_capacity_mwh: { value: 50000, status: 'ok' }, full_charge_capacity_mwh: { value: 30000, status: 'ok' }, cycle_count: { value: 420, status: 'ok' }, voltage_now_mv: { value: 11050, status: 'ok' }, charging_status: 'ac', source: 'ioctl' }] },
     },
-    // LAPTOP-VAL3
+    // LAPTOP-VAL3: batería a cambiar (41.7 %)
     {
       cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
       volumes: [vol('C:', 'Sistema', 512, 58)],
@@ -454,6 +464,31 @@ async function main() {
       windowsUpdate: wuState(5, 0),
       agentVersion: '1.0.0', agentMemBytes: mb(21),
       physicalDisks: [nvmeDisk('S5GXNX0R7654D', 'Samsung SSD 980 1TB', { tempC: 40, wearPct: 7, hours: 1440, spare: 100 })],
+      batteries: { status: 'ok', items: [{ name: 'Batería 0', manufacturer: 'SMP', chemistry: 'LION', serial: 'SMP20190320', design_capacity_mwh: { value: 48000, status: 'ok' }, full_charge_capacity_mwh: { value: 20000, status: 'ok' }, cycle_count: { value: 710, status: 'ok' }, voltage_now_mv: { value: 10900, status: 'ok' }, charging_status: 'ac', source: 'ioctl' }] },
+    },
+    // LAPTOP-VAL4: batería inaccesible
+    {
+      cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(16),
+      volumes: [vol('C:', 'Sistema', 512, 50)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 11 Pro', '22621.2715'),
+      network: networkState('172.16.0.33', 100),
+      windowsUpdate: wuState(10, 0),
+      agentVersion: '1.0.0', agentMemBytes: mb(21),
+      physicalDisks: [nvmeDisk('S5GXNX0R7654E', 'Samsung SSD 980 1TB', { tempC: 38, wearPct: 5, hours: 960, spare: 100 })],
+      batteries: { status: 'inaccessible' },
+    },
+    // LAPTOP-VAL5: batería ausente
+    {
+      cpuAvgPct: null, memoryUsedAvgPct: null, ramTotalBytes: gb(8),
+      volumes: [vol('C:', 'Sistema', 256, 45)],
+      antivirus: avState('Windows Defender', true, true),
+      osInfo: osInfoState('Windows 10 Pro', '19045.3570'),
+      network: networkState('172.16.0.34', 100),
+      windowsUpdate: wuState(30, 2),
+      agentVersion: '1.0.0', agentMemBytes: mb(20),
+      physicalDisks: [basicDisk('WD-WCC4N0432103', 'WDC WD5000AAKX-003CA0', 'SSD', { tempC: 35, wearPct: 25, hours: 7200 })],
+      batteries: { status: 'absent' },
     },
   ];
 
@@ -465,6 +500,7 @@ async function main() {
       volumes: s.volumes, antivirus: s.antivirus, osInfo: s.osInfo, network: s.network,
       windowsUpdate: s.windowsUpdate, agentVersion: s.agentVersion, agentMemBytes: s.agentMemBytes,
       physicalDisks: (s as { physicalDisks?: unknown[] }).physicalDisks ?? null,
+      batteries:    (s as { batteries?: unknown }).batteries ?? null,
       lastDailyAt: daysAgo(1), updatedAt: new Date(),
     });
     await tx.insert(schema.dailyReports).values({
@@ -482,6 +518,42 @@ async function main() {
       });
     }
   }
+
+  // ── battery_daily_readings de demo ─────────────────────────────────────────
+  // Solo para laptops con batteries.status === 'ok'; insertamos los últimos 3 días
+  type BatBit = { deviceId: string; orgId: string; item: { name: string; manufacturer?: string; chemistry?: string; serial?: string; design_capacity_mwh?: { value?: number; status: string }; full_charge_capacity_mwh?: { value?: number; status: string }; cycle_count?: { value?: number; status: string }; voltage_now_mv?: { value?: number; status: string }; charging_status?: string; source?: string } };
+  const batBits: BatBit[] = [];
+  const allLaptopsWithBat: Array<{ dev: typeof vallDevs[0]; s: typeof vallDcsData[0] }> = [
+    { dev: martiDevs[3]!, s: martiDcsData[3]! },
+    { dev: vallDevs[3]!,  s: vallDcsData[3]! },
+    { dev: vallDevs[4]!,  s: vallDcsData[4]! },
+    { dev: vallDevs[5]!,  s: vallDcsData[5]! },
+  ];
+  for (const { dev, s } of allLaptopsWithBat) {
+    const bats = (s as { batteries?: { status: string; items?: unknown[] } }).batteries;
+    if (!bats || bats.status !== 'ok' || !bats.items?.length) continue;
+    batBits.push({ deviceId: dev.id, orgId: org.id, item: bats.items[0] as BatBit['item'] });
+  }
+  for (const { deviceId, orgId, item } of batBits) {
+    for (let d = 2; d >= 0; d--) {
+      await tx.insert(schema.batteryDailyReadings).values({
+        deviceId, organizationId: orgId,
+        collectedDate: isoDate(d),
+        name:         item.name,
+        manufacturer: item.manufacturer ?? null,
+        chemistry:    item.chemistry    ?? null,
+        serial:       item.serial       ?? null,
+        designCapacityMwh:     item.design_capacity_mwh     ?? null,
+        fullChargeCapacityMwh: item.full_charge_capacity_mwh ?? null,
+        cycleCount:   item.cycle_count   ?? null,
+        voltageNowMv: item.voltage_now_mv ?? null,
+        chargingStatus: item.charging_status ?? null,
+        source:        item.source        ?? null,
+        possibleReplacement: false,
+      }).onConflictDoNothing();
+    }
+  }
+  console.log(`  ✓ battery_daily_readings: ${batBits.length * 3} filas`);
 
   // ── Métricas 5min últimos 7 días ────────────────────────────────────────────
   const allDevs = [...serraDevs, ...martiDevs, ...vallDevs];
