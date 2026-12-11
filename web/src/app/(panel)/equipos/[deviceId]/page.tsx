@@ -919,7 +919,7 @@ export default async function EquipoPage({
 
                 type MV = { value?: number; status: string } | null | undefined;
                 const cyclesR   = fmtMV(bat.cycle_count as MV, v => grpN(v));
-                const voltageR  = fmtMV(bat.voltage_now_mv as MV, v => `${grpN(v)} mV`);
+                const voltageR  = fmtMV(bat.voltage_now_mv as MV, v => (v / 1000).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' V');
 
                 const chargingLabel = bat.charging_status
                   ? (CHARGING_STATUS_LABEL[bat.charging_status] ?? bat.charging_status)
@@ -1012,12 +1012,18 @@ export default async function EquipoPage({
                           <dd style={{ margin: '2px 0 0' }}>{mfgDate}</dd>
                         </div>
                       )}
-                      {bat.source && (
-                        <div>
-                          <dt style={{ color: MIX.sec, fontSize: '12px' }}>Fuente</dt>
-                          <dd style={{ margin: '2px 0 0' }}>{bat.source}</dd>
-                        </div>
-                      )}
+                      {bat.source && (() => {
+                        const SOURCE_LABEL: Record<string, string> = {
+                          ioctl_battery:  'Windows (lectura directa)',
+                          wmi_root_wmi:   'Windows (WMI)',
+                        };
+                        return (
+                          <div>
+                            <dt style={{ color: MIX.sec, fontSize: '12px' }}>Fuente</dt>
+                            <dd style={{ margin: '2px 0 0' }}>{SOURCE_LABEL[bat.source!] ?? bat.source}</dd>
+                          </div>
+                        );
+                      })()}
                     </dl>
                   </div>
                 );
