@@ -9,6 +9,9 @@ import {
   type SemaphoreLevel,
 } from '@/lib/device-status';
 import { parseJsonbArray } from '@/lib/disk-identity';
+import { deviceHardwareHealth, worstHardwareLevel, type HardwareHealth } from '@/lib/device-health-summary';
+
+export type { HardwareHealth };
 
 export interface ClientOverview {
   id:        string;
@@ -36,17 +39,28 @@ export interface DayCount {
   count: number;
 }
 
+export interface HardwareItem {
+  deviceId:   string;
+  hostname:   string;
+  clientId:   string | null;
+  clientName: string | null;
+  what:       'disco' | 'batería' | 'disco y batería';
+  level:      'cambiar' | 'vigilar';
+  reason:     string;
+}
+
 export interface OverviewData {
-  totalDevices: number;
-  onlineCount:  number;
-  noRepCount:   number;
-  pendingCount: number;
-  clientList:   ClientOverview[];
-  updatePct:    number;
-  atDay:        number;
-  withDaily:    number;
-  dayCountArr:  DayCount[];
-  disks:        DiskEntry[];
+  totalDevices:  number;
+  onlineCount:   number;
+  noRepCount:    number;
+  pendingCount:  number;
+  clientList:    ClientOverview[];
+  updatePct:     number;
+  atDay:         number;
+  withDaily:     number;
+  dayCountArr:   DayCount[];
+  disks:         DiskEntry[];
+  hardwareItems: HardwareItem[];
 }
 
 const SEM_ORDER: Record<SemaphoreLevel, number> = { crit: 0, warn: 1, ok: 2 };
@@ -166,6 +180,8 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
           clientId:       devices.clientId,
           lastDailyAt:    deviceCurrentState.lastDailyAt,
           windowsUpdate:  deviceCurrentState.windowsUpdate,
+          physicalDisks:  deviceCurrentState.physicalDisks,
+          batteries:      deviceCurrentState.batteries,
         })
         .from(devices)
         .leftJoin(deviceCurrentState, eq(devices.id, deviceCurrentState.deviceId))
@@ -241,10 +257,13 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
 
   const classified = activeRows.map(row => {
     const effType = effectiveDeviceType(row);
+    const pd      = parseJsonbArray((row as typeof row & { physicalDisks?: unknown }).physicalDisks);
+    const bats    = (row as typeof row & { batteries?: unknown }).batteries as { status?: string; items?: Array<unknown> } | null;
     return {
       ...row,
       effType,
-      status: classifyDevice(row.lastSeenAt, effType, eventMap.get(row.id) ?? null, now),
+      status:        classifyDevice(row.lastSeenAt, effType, eventMap.get(row.id) ?? null, now),
+      hardwareHealth: deviceHardwareHealth(pd.length > 0 ? pd : null, bats ?? undefined),
     };
   });
 
@@ -285,6 +304,45 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
     };
   });
 
+  // Hardware items (disco o batería en Cambiar/Vigilar)
+  const hardwareItems: HardwareItem[] = [];
+  for (const d of classified) {
+    const h = d.hardwareHealth;
+    const diskLevel    = h.disk?.level;
+    const battLevel    = h.battery?.level;
+    const diskIssue    = diskLevel    === 'cambiar' || diskLevel    === 'vigilar';
+    const battIssue    = battLevel    === 'cambiar' || battLevel    === 'vigilar';
+    if (!diskIssue && !battIssue) continue;
+
+    let what: HardwareItem['what'];
+    let level: 'cambiar' | 'vigilar';
+    let reason: string;
+
+    if (diskIssue && battIssue) {
+      what   = 'disco y batería';
+      level  = (diskLevel === 'cambiar' || battLevel === 'cambiar') ? 'cambiar' : 'vigilar';
+      reason = [h.disk!.reasons[0], h.battery!.reasons[0]].filter(Boolean).join('; ');
+    } else if (diskIssue) {
+      what   = 'disco';
+      level  = diskLevel as 'cambiar' | 'vigilar';
+      reason = h.disk!.reasons[0] ?? '';
+    } else {
+      what   = 'batería';
+      level  = battLevel as 'cambiar' | 'vigilar';
+      reason = h.battery!.reasons[0] ?? '';
+    }
+
+    hardwareItems.push({
+      deviceId:   d.id,
+      hostname:   d.hostname,
+      clientId:   d.clientId ?? null,
+      clientName: null, // se rellena abajo con el nombre del cliente
+      what,
+      level,
+      reason,
+    });
+  }
+
   // Client list
   const clientDeviceMap = new Map<string, typeof classified>();
   for (const d of classified) {
@@ -313,13 +371,29 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
       siteCounts.map(r => [r.clientId, Number(r.cnt)]),
     );
 
+    // Rellena clientName en hardwareItems
+    const clientNameMap = new Map(clientRows.map(c => [c.id, c.name]));
+    for (const item of hardwareItems) {
+      if (item.clientId) item.clientName = clientNameMap.get(item.clientId) ?? null;
+    }
+
     clientList = clientRows.map(c => {
       const devs       = clientDeviceMap.get(c.id) ?? [];
       const online     = devs.filter(d => d.status === 'online').length;
       const total      = devs.length;
-      const semaphore  = clientSemaphore(devs.map(d => ({ status: d.status as DeviceStatus, type: d.effType })));
+      let semaphore    = clientSemaphore(devs.map(d => ({ status: d.status as DeviceStatus, type: d.effType })));
       const noRepDevs  = devs.filter(d => d.status === 'no_report');
       const reason     = noRepDevs.length > 0 ? `${noRepDevs[0].hostname} sin reportar` : 'Sin incidencias';
+
+      // Eleva el semáforo si hay problemas de hardware
+      const hwWorst = devs.reduce<string | null>((worst, d) => {
+        const lv = worstHardwareLevel(d.hardwareHealth);
+        if (lv === 'cambiar') return 'crit';
+        if (lv === 'vigilar' && worst !== 'crit') return 'warn';
+        return worst;
+      }, null);
+      if (hwWorst === 'crit' && semaphore !== 'crit') semaphore = 'crit';
+      if (hwWorst === 'warn' && semaphore === 'ok')   semaphore = 'warn';
 
       return {
         id:      c.id,
@@ -338,6 +412,9 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
     clientList.sort((a, b) => SEM_ORDER[a.semaphore] - SEM_ORDER[b.semaphore]);
   }
 
+  // Ordena hardware: Cambiar primero, luego Vigilar
+  hardwareItems.sort((a, b) => (a.level === 'cambiar' ? -1 : 1) - (b.level === 'cambiar' ? -1 : 1));
+
   return {
     totalDevices,
     onlineCount,
@@ -349,6 +426,7 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
     withDaily,
     dayCountArr,
     disks,
+    hardwareItems,
   };
 }
 
@@ -388,6 +466,8 @@ export interface DeviceRow {
   antivirus:        Array<{ product: string; enabled: boolean; up_to_date: boolean }> | null;
   windowsUpdate:    { last_installed_at?: string; days_since_last?: number } | null;
   physicalDisks:    Array<{ serial: string; health: string; predict_failure: boolean }> | null;
+  batteries?:       { status?: string; items?: Array<{ design_capacity_mwh?: { value?: number; status: string } | null; full_charge_capacity_mwh?: { value?: number; status: string } | null }> } | null;
+  hardwareHealth?:  HardwareHealth | null;
   loggedOnUser:     string | null;
   agentVersion:     string | null;
   agentMemBytes:    number | null;
@@ -746,6 +826,7 @@ export async function getDevicesForClient(orgId: string, clientId: string): Prom
       antivirus:        deviceCurrentState.antivirus,
       windowsUpdate:    deviceCurrentState.windowsUpdate,
       physicalDisks:    deviceCurrentState.physicalDisks,
+      batteries:        deviceCurrentState.batteries,
       osInfo:           deviceCurrentState.osInfo,
       loggedOnUser:     deviceCurrentState.loggedOnUser,
       agentMemBytes:    deviceCurrentState.agentMemBytes,
@@ -793,6 +874,9 @@ export async function getDevicesForClient(orgId: string, clientId: string): Prom
     const latestEvent    = devEvents[0]?.eventType ?? null;
     const status         = classifyDevice(row.lastSeenAt, effType, latestEvent, now);
     const osInfo         = row.osInfo as { name?: string; build?: string; manufacturer?: string } | null;
+    const pd             = parseJsonbArray(row.physicalDisks);
+    const bats           = row.batteries as DeviceRow['batteries'];
+    const hardwareHealth = deviceHardwareHealth(pd.length > 0 ? pd : null, bats ?? undefined);
 
     return {
       id:               row.id,
@@ -813,7 +897,9 @@ export async function getDevicesForClient(orgId: string, clientId: string): Prom
       volumes:          row.volumes as DeviceRow['volumes'],
       antivirus:        row.antivirus as DeviceRow['antivirus'],
       windowsUpdate:    row.windowsUpdate as DeviceRow['windowsUpdate'],
-      physicalDisks:    (() => { const pd = parseJsonbArray(row.physicalDisks); return pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null; })(),
+      physicalDisks:    pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null,
+      batteries:        bats,
+      hardwareHealth,
       loggedOnUser:     row.loggedOnUser ?? null,
       agentMemBytes:    row.agentMemBytes ?? null,
       network:          row.network as DeviceRow['network'],
@@ -857,6 +943,7 @@ export async function getDevicesForOrg(orgId: string): Promise<DeviceOrgRow[]> {
       antivirus:        deviceCurrentState.antivirus,
       windowsUpdate:    deviceCurrentState.windowsUpdate,
       physicalDisks:    deviceCurrentState.physicalDisks,
+      batteries:        deviceCurrentState.batteries,
       osInfo:           deviceCurrentState.osInfo,
       loggedOnUser:     deviceCurrentState.loggedOnUser,
       agentMemBytes:    deviceCurrentState.agentMemBytes,
@@ -899,11 +986,14 @@ export async function getDevicesForOrg(orgId: string): Promise<DeviceOrgRow[]> {
   }
 
   return rows.map(row => {
-    const effType     = effectiveDeviceType(row);
-    const devEvents   = eventsByDevice.get(row.id) ?? [];
-    const latestEvent = devEvents[0]?.eventType ?? null;
-    const status      = classifyDevice(row.lastSeenAt, effType, latestEvent, now);
-    const osInfo      = row.osInfo as { name?: string; build?: string; manufacturer?: string } | null;
+    const effType        = effectiveDeviceType(row);
+    const devEvents      = eventsByDevice.get(row.id) ?? [];
+    const latestEvent    = devEvents[0]?.eventType ?? null;
+    const status         = classifyDevice(row.lastSeenAt, effType, latestEvent, now);
+    const osInfo         = row.osInfo as { name?: string; build?: string; manufacturer?: string } | null;
+    const pd             = parseJsonbArray(row.physicalDisks);
+    const bats           = row.batteries as DeviceRow['batteries'];
+    const hardwareHealth = deviceHardwareHealth(pd.length > 0 ? pd : null, bats ?? undefined);
 
     return {
       id:               row.id,
@@ -924,7 +1014,9 @@ export async function getDevicesForOrg(orgId: string): Promise<DeviceOrgRow[]> {
       volumes:          row.volumes as DeviceRow['volumes'],
       antivirus:        row.antivirus as DeviceRow['antivirus'],
       windowsUpdate:    row.windowsUpdate as DeviceRow['windowsUpdate'],
-      physicalDisks:    (() => { const pd = parseJsonbArray(row.physicalDisks); return pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null; })(),
+      physicalDisks:    pd.length > 0 ? pd as DeviceRow['physicalDisks'] : null,
+      batteries:        bats,
+      hardwareHealth,
       loggedOnUser:     row.loggedOnUser ?? null,
       agentMemBytes:    row.agentMemBytes ?? null,
       network:          row.network as DeviceRow['network'],

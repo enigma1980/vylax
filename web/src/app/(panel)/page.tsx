@@ -1,6 +1,7 @@
 import { getSession } from '@/lib/dal';
 import { getOverviewData } from '@/lib/dashboard';
 import { ClientGrid } from './ClientGrid';
+import Link from 'next/link';
 
 export default async function PanelHome() {
   const session = await getSession('page');
@@ -9,7 +10,7 @@ export default async function PanelHome() {
   const {
     totalDevices, onlineCount, noRepCount, pendingCount,
     clientList, updatePct, atDay, withDaily,
-    dayCountArr, disks,
+    dayCountArr, disks, hardwareItems,
   } = data;
 
   // Barra de estado: en línea + apagados + sin reportar
@@ -162,6 +163,58 @@ export default async function PanelHome() {
               })
             )}
           </div>
+
+          {/* Hardware a revisar */}
+          {hardwareItems.length > 0 && (
+            <div style={{
+              background: 'var(--card)', border: '1px solid var(--border)',
+              borderRadius: '12px', padding: '18px',
+              display: 'flex', flexDirection: 'column', gap: '10px',
+            }}>
+              <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 600 }}>Hardware a revisar</h2>
+              {hardwareItems.map((item, i) => {
+                const dotColor = item.level === 'cambiar' ? 'var(--red)' : 'var(--amber)';
+                return (
+                  <Link key={i} href={`/equipos/${item.deviceId}`}
+                    style={{ textDecoration: 'none', color: 'inherit' }}>
+                    <div style={{
+                      display: 'flex', alignItems: 'flex-start', gap: '8px',
+                      padding: '8px 10px', borderRadius: '8px',
+                      border: '1px solid var(--border)', background: 'var(--bg)',
+                    }}
+                      onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--active-nav)'; }}
+                      onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--bg)'; }}
+                    >
+                      <span style={{
+                        width: '8px', height: '8px', borderRadius: '50%', marginTop: '3px',
+                        background: dotColor, flexShrink: 0,
+                      }} />
+                      <div style={{ flex: 1, minWidth: 0, fontSize: '13px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 500 }}>{item.hostname}</span>
+                          {item.clientName && (
+                            <span style={{ color: 'var(--text-sec)', fontSize: '12px' }}>{item.clientName}</span>
+                          )}
+                        </div>
+                        <div style={{ color: dotColor, fontSize: '12px', marginTop: '2px' }}>
+                          {item.what.charAt(0).toUpperCase() + item.what.slice(1)} ·{' '}
+                          {item.level === 'cambiar' ? 'Cambiar' : 'Vigilar'}
+                        </div>
+                        {item.reason && (
+                          <div style={{
+                            color: 'var(--text-sec)', fontSize: '11px', marginTop: '2px',
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}>
+                            {item.reason}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </aside>
       </div>
     </div>

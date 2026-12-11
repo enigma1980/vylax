@@ -9,6 +9,12 @@ import type { ClientDetail, DeviceRow } from '@/lib/dashboard';
 import type { SiteRow, TokenRow } from '@/lib/sites-tokens';
 import { TokenCopyPanel } from '@/components/token-copy-panel';
 
+const HW_COLOR: Record<string, string> = {
+  cambiar: 'var(--red)',
+  vigilar: 'var(--amber)',
+  sano:    'var(--green)',
+};
+
 interface Props {
   client:  ClientDetail;
   devices: DeviceRow[];
@@ -251,14 +257,14 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '760px' }}>
                 <thead>
                   <tr style={{ color: 'var(--text-sec)', fontSize: '12px', textAlign: 'left' }}>
-                    {['Equipo', 'Tipo', 'IP', 'Sistema', 'CPU', 'RAM', 'Disco más lleno', 'Último contacto'].map(h => (
-                      <th key={h} style={{ padding: '12px', fontWeight: 500, borderBottom: '1px solid var(--border)' }}>{h}</th>
+                    {['Equipo', 'Tipo', 'IP', 'Sistema', 'CPU', 'RAM', 'Disco más lleno', 'Hardware', 'Último contacto'].map(h => (
+                      <th key={h} style={{ padding: '12px', fontWeight: 500, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.length === 0 ? (
-                    <tr><td colSpan={8} style={{ padding: '24px', textAlign: 'center', color: 'var(--text-sec)' }}>
+                    <tr><td colSpan={9} style={{ padding: '24px', textAlign: 'center', color: 'var(--text-sec)' }}>
                       No hay equipos con estos filtros
                     </td></tr>
                   ) : filtered.map(d => {
@@ -293,6 +299,11 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
                         <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
                           {disk ? <span style={{ color: diskColor(disk.usedPct) }}>{disk.mount} {disk.usedPct} %</span> : '—'}
                         </td>
+                        {/* Hardware */}
+                        <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
+                          <ClientHardwareCell hw={d.hardwareHealth ?? null} />
+                        </td>
+
                         <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)' }}>
                           {timeAgo(d.lastSeenAt)}
                         </td>
@@ -484,6 +495,7 @@ function DevicePanel({ device, onClose }: { device: DeviceRow; onClose: () => vo
     memoryUsedAvgPct: device.memoryUsedAvgPct,
     volumes:          device.volumes,
     physicalDisks:    device.physicalDisks,
+    batteries:        device.batteries,
   });
 
   const lanIp  = getLanIp(device);
@@ -589,6 +601,28 @@ function DevicePanel({ device, onClose }: { device: DeviceRow; onClose: () => vo
 
         <dt style={{ color: 'var(--text-sec)' }}>Actualizaciones</dt>
         <dd style={{ margin: 0, color: wuColor }}>{wuText}</dd>
+
+        {device.hardwareHealth?.disk && (
+          <>
+            <dt style={{ color: 'var(--text-sec)' }}>Discos</dt>
+            <dd style={{ margin: 0, color: HW_COLOR[device.hardwareHealth.disk.level] ?? 'var(--text)' }}>
+              {device.hardwareHealth.disk.level === 'cambiar' ? 'Cambiar' :
+               device.hardwareHealth.disk.level === 'vigilar' ? 'Vigilar' : 'Sano'}
+              {device.hardwareHealth.disk.reasons[0] ? ` · ${device.hardwareHealth.disk.reasons[0]}` : ''}
+            </dd>
+          </>
+        )}
+
+        {device.hardwareHealth?.battery && (
+          <>
+            <dt style={{ color: 'var(--text-sec)' }}>Batería</dt>
+            <dd style={{ margin: 0, color: HW_COLOR[device.hardwareHealth.battery.level] ?? 'var(--text)' }}>
+              {device.hardwareHealth.battery.level === 'cambiar' ? 'Cambiar' :
+               device.hardwareHealth.battery.level === 'vigilar' ? 'Vigilar' : 'Sana'}
+              {device.hardwareHealth.battery.reasons[0] ? ` · ${device.hardwareHealth.battery.reasons[0]}` : ''}
+            </dd>
+          </>
+        )}
 
         {device.agentVersion && (
           <>
@@ -1364,6 +1398,44 @@ function AjustesTab({
         </div>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Icono de tipo
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Celda Hardware (tabla de equipos del cliente)
+// ---------------------------------------------------------------------------
+
+import type { HardwareHealth } from '@/lib/dashboard';
+
+function ClientHardwareCell({ hw }: { hw: HardwareHealth | null }) {
+  if (!hw?.disk && !hw?.battery) return <span style={{ color: 'var(--text-sec)' }}>—</span>;
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      {hw.disk && (
+        <span
+          title={`Disco · ${hw.disk.level}${hw.disk.reasons[0] ? `: ${hw.disk.reasons[0]}` : ''}`}
+          style={{
+            display: 'inline-block', width: '10px', height: '10px',
+            borderRadius: '50%', background: HW_COLOR[hw.disk.level] ?? 'var(--text-sec)',
+            flexShrink: 0, cursor: 'default',
+          }}
+        />
+      )}
+      {hw.battery && (
+        <span
+          title={`Batería · ${hw.battery.level}${hw.battery.reasons[0] ? `: ${hw.battery.reasons[0]}` : ''}`}
+          style={{
+            display: 'inline-block', width: '10px', height: '10px',
+            borderRadius: '50%', background: HW_COLOR[hw.battery.level] ?? 'var(--text-sec)',
+            flexShrink: 0, cursor: 'default',
+          }}
+        />
+      )}
+    </span>
   );
 }
 

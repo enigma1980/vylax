@@ -168,10 +168,10 @@ export function EquiposView({ devices, clientList }: Props) {
 
       {/* Tabla */}
       <div style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '12px', overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '900px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '980px' }}>
           <thead>
             <tr style={{ color: 'var(--text-sec)', fontSize: '12px', textAlign: 'left' }}>
-              {['Equipo', 'Cliente', 'Tipo', 'IP', 'Sistema', 'CPU', 'RAM', 'Disco más lleno', 'Último contacto'].map(h => (
+              {['Equipo', 'Cliente', 'Tipo', 'IP', 'Sistema', 'CPU', 'RAM', 'Disco más lleno', 'Hardware', 'Último contacto'].map(h => (
                 <th key={h} style={{ padding: '12px', fontWeight: 500, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }}>{h}</th>
               ))}
             </tr>
@@ -249,6 +249,11 @@ export function EquiposView({ devices, clientList }: Props) {
                       : <span style={{ color: 'var(--text-sec)' }}>—</span>}
                   </td>
 
+                  {/* Hardware */}
+                  <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
+                    <HardwareCell hw={d.hardwareHealth ?? null} />
+                  </td>
+
                   {/* Último contacto */}
                   <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)', whiteSpace: 'nowrap' }}>
                     {timeAgo(d.lastSeenAt)}
@@ -296,5 +301,66 @@ export function EquiposView({ devices, clientList }: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+// ─── Celda Hardware ───────────────────────────────────────────────────────────
+
+import type { HardwareHealth } from '@/lib/dashboard';
+
+const HW_COLOR: Record<string, string> = {
+  cambiar:   'var(--red)',
+  vigilar:   'var(--amber)',
+  sano:      'var(--green)',
+  sin_datos: 'var(--text-sec)',
+};
+
+function HardwareDot({ color, tooltip }: { color: string; tooltip: string }) {
+  return (
+    <span
+      title={tooltip}
+      style={{
+        display:       'inline-block',
+        width:         '10px',
+        height:        '10px',
+        borderRadius:  '50%',
+        background:    color,
+        flexShrink:    0,
+        cursor:        'default',
+      }}
+    />
+  );
+}
+
+function HardwareCell({ hw }: { hw: HardwareHealth | null }) {
+  if (!hw) return <span style={{ color: 'var(--text-sec)' }}>—</span>;
+
+  const disk    = hw.disk;
+  const battery = hw.battery;
+
+  if (!disk && !battery) return <span style={{ color: 'var(--text-sec)' }}>—</span>;
+
+  const diskTooltip = disk
+    ? `Disco · ${disk.level}${disk.reasons[0] ? `: ${disk.reasons[0]}` : ''}`
+    : 'Disco: sin datos';
+  const battTooltip = battery
+    ? `Batería · ${battery.level}${battery.reasons[0] ? `: ${battery.reasons[0]}` : ''}`
+    : null;
+
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      {disk && (
+        <HardwareDot
+          color={HW_COLOR[disk.level] ?? 'var(--text-sec)'}
+          tooltip={diskTooltip}
+        />
+      )}
+      {battery && (
+        <HardwareDot
+          color={HW_COLOR[battery.level] ?? 'var(--text-sec)'}
+          tooltip={battTooltip!}
+        />
+      )}
+    </span>
   );
 }

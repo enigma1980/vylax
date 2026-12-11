@@ -26,11 +26,10 @@ export function hasIssues(d: DeviceRow): boolean {
     : [];
   if (vols.some(v => v.total_bytes > 0 && (v.total_bytes - v.free_bytes) / v.total_bytes >= 0.85)) return true;
 
-  // SMART fallo
-  const disks = Array.isArray(d.physicalDisks)
-    ? (d.physicalDisks as Array<{ health?: string; predict_failure?: boolean }>)
-    : [];
-  if (disks.some(d => (d.health !== 'Healthy' && d.health !== 'OK') || d.predict_failure)) return true;
+  // Hardware (disco o batería en Vigilar o Cambiar)
+  const hw = d.hardwareHealth;
+  if (hw?.disk?.level    === 'cambiar' || hw?.disk?.level    === 'vigilar') return true;
+  if (hw?.battery?.level === 'cambiar' || hw?.battery?.level === 'vigilar') return true;
 
   return false;
 }
