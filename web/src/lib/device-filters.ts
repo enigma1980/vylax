@@ -1,6 +1,6 @@
 import type { DeviceRow } from './dashboard';
 
-export type FilterType = 'all' | 'con_avisos' | 'server' | 'pc' | 'laptop';
+export type FilterType = 'all' | 'con_avisos' | 'no_report' | 'server' | 'pc' | 'laptop';
 
 export function hasIssues(d: DeviceRow): boolean {
   // Antivirus conocido y con problema
@@ -42,6 +42,7 @@ export function applyFilters(
   return devices.filter(d => {
     if (siteId && d.siteId !== siteId) return false;
     if (filter === 'con_avisos') return hasIssues(d);
+    if (filter === 'no_report')  return d.status === 'no_report';
     if (filter === 'server')     return d.effType === 'server';
     if (filter === 'pc')         return d.effType === 'pc';
     if (filter === 'laptop')     return d.effType === 'laptop';
@@ -57,6 +58,7 @@ export function computeCounts(
   return {
     all:        base.length,
     con_avisos: base.filter(d => hasIssues(d)).length,
+    no_report:  base.filter(d => d.status === 'no_report').length,
     server:     base.filter(d => d.effType === 'server').length,
     pc:         base.filter(d => d.effType === 'pc').length,
     laptop:     base.filter(d => d.effType === 'laptop').length,

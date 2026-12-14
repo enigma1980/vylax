@@ -1,11 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { applyFilters, computeCounts, type FilterType } from '@/lib/device-filters';
 import type { DeviceOrgRow } from '@/lib/dashboard';
 import { normalizeWindowsName } from '@/lib/os-support';
 import { HardwareCell } from '../HardwareCell';
+
+const VALID_FILTERS = new Set<FilterType>(['all', 'con_avisos', 'no_report', 'server', 'pc', 'laptop']);
 
 const PAGE_SIZE = 50;
 
@@ -66,9 +68,14 @@ interface Props {
 }
 
 export function EquiposView({ devices, clientList }: Props) {
-  const router = useRouter();
+  const router      = useRouter();
+  const params      = useSearchParams();
+  const rawFilter   = params.get('filter');
+  const initFilter: FilterType = VALID_FILTERS.has(rawFilter as FilterType)
+    ? rawFilter as FilterType
+    : 'all';
 
-  const [typeFilter,    setTypeFilter]    = useState<FilterType>('all');
+  const [typeFilter,    setTypeFilter]    = useState<FilterType>(initFilter);
   const [clientFilter,  setClientFilter]  = useState('');
   const [searchInput,   setSearchInput]   = useState('');
   const [search,        setSearch]        = useState('');
@@ -102,6 +109,7 @@ export function EquiposView({ devices, clientList }: Props) {
   const chips: { key: FilterType; label: string }[] = [
     { key: 'all',        label: `Todos ${counts.all}` },
     { key: 'con_avisos', label: `Con avisos ${counts.con_avisos}` },
+    { key: 'no_report',  label: `Sin reportar ${counts.no_report}` },
     { key: 'server',     label: `Servidores ${counts.server}` },
     { key: 'pc',         label: `PCs ${counts.pc}` },
     { key: 'laptop',     label: `Portátiles ${counts.laptop}` },

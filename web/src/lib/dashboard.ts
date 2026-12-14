@@ -10,6 +10,7 @@ import {
 } from '@/lib/device-status';
 import { parseJsonbArray } from '@/lib/disk-identity';
 import { deviceHardwareHealth, worstHardwareLevel, type HardwareHealth } from '@/lib/device-health-summary';
+import { computeAttentionItems, type AttentionItem } from '@/lib/attention-items';
 
 export type { HardwareHealth };
 
@@ -50,17 +51,24 @@ export interface HardwareItem {
 }
 
 export interface OverviewData {
-  totalDevices:  number;
-  onlineCount:   number;
-  noRepCount:    number;
-  pendingCount:  number;
-  clientList:    ClientOverview[];
-  updatePct:     number;
-  atDay:         number;
-  withDaily:     number;
-  dayCountArr:   DayCount[];
-  disks:         DiskEntry[];
-  hardwareItems: HardwareItem[];
+  totalDevices:   number;
+  onlineCount:    number;
+  onlinePct:      number;
+  noRepCount:     number;
+  noRepServers:   number;
+  pendingCount:   number;
+  attentionItems: AttentionItem[];
+  attentionCrit:  number;
+  attentionWarn:  number;
+  clientList:     ClientOverview[];
+  updatePct:      number;
+  atDay:          number;
+  withDaily:      number;
+  dayCountArr:    DayCount[];
+  avOkCount:      number;
+  avTotal:        number;
+  diskOkCount:    number;
+  diskTotal:      number;
 }
 
 const SEM_ORDER: Record<SemaphoreLevel, number> = { crit: 0, warn: 1, ok: 2 };
@@ -168,7 +176,7 @@ export async function getClientList(orgId: string): Promise<ClientOverview[]> {
 export async function getOverviewData(orgId: string): Promise<OverviewData> {
   const now = new Date();
 
-  const [activeRows, pendingResult, latestEventsRaw, dayCountsRaw, disksRaw] =
+  const [activeRows, pendingResult, latestEventsRaw, dayCountsRaw] =
     await Promise.all([
       db
         .select({
@@ -179,9 +187,12 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
           lastSeenAt:     devices.lastSeenAt,
           clientId:       devices.clientId,
           lastDailyAt:    deviceCurrentState.lastDailyAt,
+          antivirus:      deviceCurrentState.antivirus,
           windowsUpdate:  deviceCurrentState.windowsUpdate,
+          volumes:        deviceCurrentState.volumes,
           physicalDisks:  deviceCurrentState.physicalDisks,
           batteries:      deviceCurrentState.batteries,
+          osInfo:         deviceCurrentState.osInfo,
         })
         .from(devices)
         .leftJoin(deviceCurrentState, eq(devices.id, deviceCurrentState.deviceId))
@@ -220,32 +231,6 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
         GROUP BY 1
         ORDER BY 1
       `),
-
-      db.execute<{
-        hostname:    string;
-        mount:       string;
-        used_bytes:  string;
-        free_bytes:  string;
-        total_bytes: string;
-      }>(sql`
-        SELECT
-          d.hostname,
-          v->>'mount'                              AS mount,
-          (v->>'used_bytes')::bigint::text         AS used_bytes,
-          (v->>'free_bytes')::bigint::text         AS free_bytes,
-          (v->>'total_bytes')::bigint::text        AS total_bytes
-        FROM device_current_state dcs
-        JOIN devices d ON d.id = dcs.device_id
-        CROSS JOIN LATERAL jsonb_array_elements(dcs.volumes) v
-        WHERE dcs.organization_id = ${orgId}
-          AND d.organization_id   = ${orgId}
-          AND dcs.volumes IS NOT NULL
-          AND jsonb_typeof(dcs.volumes) = 'array'
-          AND (v->>'total_bytes')::bigint > 0
-        ORDER BY
-          (v->>'free_bytes')::float / (v->>'total_bytes')::float ASC
-        LIMIT 5
-      `),
     ]);
 
   const pendingCount = Number(pendingResult[0]?.n ?? 0);
@@ -257,11 +242,12 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
 
   const classified = activeRows.map(row => {
     const effType = effectiveDeviceType(row);
-    const pd      = parseJsonbArray((row as typeof row & { physicalDisks?: unknown }).physicalDisks);
-    const bats    = (row as typeof row & { batteries?: unknown }).batteries as { status?: string; items?: Array<unknown> } | null;
+    const pd      = parseJsonbArray(row.physicalDisks);
+    const bats    = row.batteries as { status?: string; items?: Array<unknown> } | null;
     return {
       ...row,
       effType,
+      clientName:    null as string | null,
       status:        classifyDevice(row.lastSeenAt, effType, eventMap.get(row.id) ?? null, now),
       hardwareHealth: deviceHardwareHealth(pd.length > 0 ? pd : null, bats ?? undefined),
     };
@@ -284,64 +270,6 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
   const dayCountArr: DayCount[] = (
     dayCountsRaw as Array<{ day: string; count: string }>
   ).map(r => ({ day: r.day, count: Number(r.count) }));
-
-  // Disks
-  const disks: DiskEntry[] = (
-    disksRaw as Array<{
-      hostname: string; mount: string;
-      used_bytes: string; free_bytes: string; total_bytes: string;
-    }>
-  ).map(r => {
-    const total = Number(r.total_bytes);
-    const used  = Number(r.used_bytes);
-    const free  = Number(r.free_bytes);
-    return {
-      hostname: r.hostname,
-      mount:    r.mount,
-      usedPct:  total > 0 ? Math.round((used / total) * 100) : 0,
-      freeGb:   Math.round((free  / 1_073_741_824) * 10) / 10,
-      totalGb:  Math.round((total / 1_073_741_824) * 10) / 10,
-    };
-  });
-
-  // Hardware items (disco o batería en Cambiar/Vigilar)
-  const hardwareItems: HardwareItem[] = [];
-  for (const d of classified) {
-    const h = d.hardwareHealth;
-    const diskLevel    = h.disk?.level;
-    const battLevel    = h.battery?.level;
-    const diskIssue    = diskLevel    === 'cambiar' || diskLevel    === 'vigilar';
-    const battIssue    = battLevel    === 'cambiar' || battLevel    === 'vigilar';
-    if (!diskIssue && !battIssue) continue;
-
-    let what: HardwareItem['what'];
-    let level: 'cambiar' | 'vigilar';
-    let reason: string;
-
-    if (diskIssue && battIssue) {
-      what   = 'disco y batería';
-      level  = (diskLevel === 'cambiar' || battLevel === 'cambiar') ? 'cambiar' : 'vigilar';
-      reason = [h.disk!.reasons[0], h.battery!.reasons[0]].filter(Boolean).join('; ');
-    } else if (diskIssue) {
-      what   = 'disco';
-      level  = diskLevel as 'cambiar' | 'vigilar';
-      reason = h.disk!.reasons[0] ?? '';
-    } else {
-      what   = 'batería';
-      level  = battLevel as 'cambiar' | 'vigilar';
-      reason = h.battery!.reasons[0] ?? '';
-    }
-
-    hardwareItems.push({
-      deviceId:   d.id,
-      hostname:   d.hostname,
-      clientId:   d.clientId ?? null,
-      clientName: null, // se rellena abajo con el nombre del cliente
-      what,
-      level,
-      reason,
-    });
-  }
 
   // Client list
   const clientDeviceMap = new Map<string, typeof classified>();
@@ -371,10 +299,10 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
       siteCounts.map(r => [r.clientId, Number(r.cnt)]),
     );
 
-    // Rellena clientName en hardwareItems
+    // Rellena clientName en classified para attention items
     const clientNameMap = new Map(clientRows.map(c => [c.id, c.name]));
-    for (const item of hardwareItems) {
-      if (item.clientId) item.clientName = clientNameMap.get(item.clientId) ?? null;
+    for (const d of classified) {
+      if (d.clientId) d.clientName = clientNameMap.get(d.clientId) ?? null;
     }
 
     clientList = clientRows.map(c => {
@@ -412,21 +340,71 @@ export async function getOverviewData(orgId: string): Promise<OverviewData> {
     clientList.sort((a, b) => SEM_ORDER[a.semaphore] - SEM_ORDER[b.semaphore]);
   }
 
-  // Ordena hardware: Cambiar primero, luego Vigilar
-  hardwareItems.sort((a, b) => (a.level === 'cambiar' ? -1 : 1) - (b.level === 'cambiar' ? -1 : 1));
+  // Attention items (vista general unificada)
+  const attentionItems = computeAttentionItems(
+    classified.map(d => ({
+      id:            d.id,
+      hostname:      d.hostname,
+      clientName:    d.clientName,
+      status:        d.status,
+      effType:       d.effType,
+      lastSeenAt:    d.lastSeenAt,
+      antivirus:     d.antivirus,
+      windowsUpdate: d.windowsUpdate,
+      osInfo:        d.osInfo,
+      volumes:       d.volumes,
+      physicalDisks: d.physicalDisks,
+      batteries:     d.batteries,
+    })),
+    now,
+  );
+
+  const critDeviceIds = new Set(attentionItems.filter(i => i.severity === 'critico').map(i => i.deviceId));
+  const warnDeviceIds = new Set(attentionItems.filter(i => i.severity === 'aviso').map(i => i.deviceId));
+  const attentionCrit = critDeviceIds.size;
+  const attentionWarn = [...warnDeviceIds].filter(id => !critDeviceIds.has(id)).length;
+
+  const noRepServers = classified.filter(d =>
+    d.status === 'no_report' && (d.effType === 'server' || d.effType === 'nas' || d.effType === 'sai'),
+  ).length;
+
+  const onlinePct = totalDevices > 0 ? Math.round((onlineCount / totalDevices) * 100) : 0;
+
+  // Fleet stats
+  let avOkCount = 0, avTotal = 0, diskOkCount = 0, diskTotal = 0;
+  for (const d of classified) {
+    const avList = Array.isArray(d.antivirus)
+      ? (d.antivirus as Array<{ enabled?: boolean; up_to_date?: boolean }>)
+      : [];
+    if (avList.length > 0) {
+      avTotal++;
+      if (avList.some(av => av.enabled && av.up_to_date)) avOkCount++;
+    }
+    if (d.hardwareHealth.disk) {
+      diskTotal++;
+      if (d.hardwareHealth.disk.level === 'sano') diskOkCount++;
+    }
+  }
 
   return {
     totalDevices,
     onlineCount,
+    onlinePct,
     noRepCount,
+    noRepServers,
     pendingCount,
+    attentionItems,
+    attentionCrit,
+    attentionWarn,
     clientList,
     updatePct,
     atDay,
     withDaily,
     dayCountArr,
-    disks,
-    hardwareItems,
+    avOkCount,
+    avTotal,
+    diskOkCount,
+    diskTotal,
   };
 }
 

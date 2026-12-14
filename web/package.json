@@ -41,6 +41,7 @@
     "test:disk-identity": "tsx --test test/disk-identity.test.ts",
     "test:disk-registry": "dotenv -e .env.local -- tsx --test test/daily-disk-registry.test.ts",
     "test:battery-verdict": "tsx --test test/battery-verdict.test.ts",
+    "test:attention": "tsx --test test/attention-items.test.ts",
     "test:battery-reports": "dotenv -e .env.local -- tsx --test test/battery-reports.test.ts",
     "diag:jsonb-types": "dotenv -e .env.local -- tsx scripts/diag-jsonb-types.ts"
   },
