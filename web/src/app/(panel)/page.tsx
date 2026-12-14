@@ -177,14 +177,11 @@ export default async function PanelHome() {
                 return (
                   <Link key={i} href={`/equipos/${item.deviceId}`}
                     style={{ textDecoration: 'none', color: 'inherit' }}>
-                    <div style={{
+                    <div className="hw-item" style={{
                       display: 'flex', alignItems: 'flex-start', gap: '8px',
                       padding: '8px 10px', borderRadius: '8px',
                       border: '1px solid var(--border)', background: 'var(--bg)',
-                    }}
-                      onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--active-nav)'; }}
-                      onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--bg)'; }}
-                    >
+                    }}>
                       <span style={{
                         width: '8px', height: '8px', borderRadius: '50%', marginTop: '3px',
                         background: dotColor, flexShrink: 0,

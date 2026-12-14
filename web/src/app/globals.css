@@ -414,6 +414,8 @@ html, body {
   display: flex; flex-direction: column; gap: 14px;
 }
 
+.hw-item:hover { background: var(--active-nav) !important; }
+
 @media (max-width: 1279px) {
   .dash-aside { flex: 1 1 100%; }
 }
