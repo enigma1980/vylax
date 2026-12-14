@@ -6,6 +6,7 @@ import { securityChecks, performanceChecks } from '@/lib/device-checks';
 import { applyFilters, computeCounts, hasIssues, type FilterType } from '@/lib/device-filters';
 import { useBreadcrumb } from '@/lib/breadcrumb';
 import type { ClientDetail, DeviceRow } from '@/lib/dashboard';
+import { HardwareCell } from '../../HardwareCell';
 import type { SiteRow, TokenRow } from '@/lib/sites-tokens';
 import { TokenCopyPanel } from '@/components/token-copy-panel';
 
@@ -301,7 +302,7 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
                         </td>
                         {/* Hardware */}
                         <td style={{ padding: '12px', borderBottom: '1px solid #232529' }}>
-                          <ClientHardwareCell hw={d.hardwareHealth ?? null} />
+                          <HardwareCell hw={d.hardwareHealth ?? null} physicalDisks={d.physicalDisks as Array<unknown> | null} />
                         </td>
 
                         <td style={{ padding: '12px', borderBottom: '1px solid #232529', color: 'var(--text-sec)' }}>
@@ -1406,38 +1407,6 @@ function AjustesTab({
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Celda Hardware (tabla de equipos del cliente)
-// ---------------------------------------------------------------------------
-
-import type { HardwareHealth } from '@/lib/dashboard';
-
-function ClientHardwareCell({ hw }: { hw: HardwareHealth | null }) {
-  if (!hw?.disk && !hw?.battery) return <span style={{ color: 'var(--text-sec)' }}>—</span>;
-  return (
-    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-      {hw.disk && (
-        <span
-          title={`Disco · ${hw.disk.level}${hw.disk.reasons[0] ? `: ${hw.disk.reasons[0]}` : ''}`}
-          style={{
-            display: 'inline-block', width: '10px', height: '10px',
-            borderRadius: '50%', background: HW_COLOR[hw.disk.level] ?? 'var(--text-sec)',
-            flexShrink: 0, cursor: 'default',
-          }}
-        />
-      )}
-      {hw.battery && (
-        <span
-          title={`Batería · ${hw.battery.level}${hw.battery.reasons[0] ? `: ${hw.battery.reasons[0]}` : ''}`}
-          style={{
-            display: 'inline-block', width: '10px', height: '10px',
-            borderRadius: '50%', background: HW_COLOR[hw.battery.level] ?? 'var(--text-sec)',
-            flexShrink: 0, cursor: 'default',
-          }}
-        />
-      )}
-    </span>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Icono de tipo

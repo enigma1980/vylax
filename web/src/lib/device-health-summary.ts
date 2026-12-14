@@ -2,8 +2,9 @@ import { diskVerdict, type DiskReading, type VerdictLevel } from './disk-verdict
 import { batteryVerdict, type BatteryVerdictInput } from './battery-verdict';
 
 export interface HardwareSummary {
-  level:   VerdictLevel;
-  reasons: string[];
+  level:     VerdictLevel;
+  reasons:   string[];
+  healthPct?: number; // Para batería sana: porcentaje de salud (0–100)
 }
 
 export interface HardwareHealth {
@@ -66,15 +67,17 @@ export function deviceHardwareHealth(
   ) {
     let best: VerdictLevel = 'sin_datos';
     let bestReasons: string[] = [];
+    let bestHealthPct: number | undefined;
     for (const b of batteries.items) {
       const v     = batteryVerdict(b as BatteryVerdictInput);
       const level = v.level as VerdictLevel;
       if (LEVEL_ORDER[level] < LEVEL_ORDER[best]) {
-        best        = level;
-        bestReasons = v.reasons;
+        best          = level;
+        bestReasons   = v.reasons;
+        bestHealthPct = v.healthPct;
       }
     }
-    if (best !== 'sin_datos') battery = { level: best, reasons: bestReasons };
+    if (best !== 'sin_datos') battery = { level: best, reasons: bestReasons, healthPct: bestHealthPct };
   }
 
   return { disk, battery };
