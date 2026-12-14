@@ -66,7 +66,7 @@ var ataAttributeNames = map[uint8]string{
 	0x09: "Horas de alimentación",
 	0x0A: "Reintentos de giro",
 	0x0C: "Ciclos de alimentación",
-	0xAA: "Bloques defectuosos disponibles",
+	0xAA: "Bloques defectuosos",
 	0xBB: "Errores ECC no corregibles",
 	0xBE: "Temperatura del flujo de aire",
 	0xBF: "Tasa de errores del sensor G",
