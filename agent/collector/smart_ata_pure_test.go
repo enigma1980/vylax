@@ -192,3 +192,78 @@ func TestParseSMARTBuffers_TemperatureOutOfRange(t *testing.T) {
 		t.Errorf("status esperado 'invalid', got %q", fields.Temperature.Status)
 	}
 }
+
+func TestParseSMARTBuffers_01_Kingston_NuncaIncorregibles(t *testing.T) {
+	// Kingston SA400: atributo 01 con raw=640000000000 en disco sano.
+	// NUNCA debe mapearse a UncorrectableSectors ni provocar PredictFailure.
+	// raw LE: {0x00, 0x00, 0xF9, 0x02, 0x95, 0x00} = 640000000000
+	raw := [6]byte{0x00, 0x00, 0xF9, 0x02, 0x95, 0x00}
+	attrs := []struct {
+		id, current, worst uint8
+		raw                [6]byte
+	}{{0x01, 100, 100, raw}}
+	vals, thrs := buildSMARTBuffers(attrs, map[uint8]uint8{0x01: 51})
+	parsed := ParseATASMARTBuffers(vals, thrs)
+	fields := MapATAAttributes(parsed, "KINGSTON SA400S37/120G")
+
+	if fields.UncorrectableSectors != nil {
+		t.Error("UncorrectableSectors debe ser nil para atributo 01 (no es un sector incorrecto)")
+	}
+	if fields.PredictFailure {
+		t.Error("PredictFailure debe ser false: current=100 > threshold=51")
+	}
+}
+
+func TestParseSMARTBuffers_BB_Kingston_UncorrectableSectors(t *testing.T) {
+	// Kingston SA400: atributo BB (errores ECC no corregibles) → UncorrectableSectors
+	raw := [6]byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00} // rawU32 = 3
+	attrs := []struct {
+		id, current, worst uint8
+		raw                [6]byte
+	}{{0xBB, 97, 97, raw}}
+	vals, thrs := buildSMARTBuffers(attrs, map[uint8]uint8{0xBB: 0})
+	parsed := ParseATASMARTBuffers(vals, thrs)
+	fields := MapATAAttributes(parsed, "KINGSTON SA400S37/240G")
+
+	if fields.UncorrectableSectors == nil || fields.UncorrectableSectors.Value == nil {
+		t.Fatal("UncorrectableSectors nil para Kingston BB")
+	}
+	if *fields.UncorrectableSectors.Value != 3 {
+		t.Errorf("UncorrectableSectors esperado 3, got %d", *fields.UncorrectableSectors.Value)
+	}
+}
+
+func TestParseSMARTBuffers_BB_NonKingston_NilUncorrectable(t *testing.T) {
+	// No Kingston: atributo BB no debe mapearse a UncorrectableSectors
+	raw := [6]byte{0x05, 0x00, 0x00, 0x00, 0x00, 0x00}
+	attrs := []struct {
+		id, current, worst uint8
+		raw                [6]byte
+	}{{0xBB, 95, 95, raw}}
+	vals, thrs := buildSMARTBuffers(attrs, map[uint8]uint8{})
+	parsed := ParseATASMARTBuffers(vals, thrs)
+	fields := MapATAAttributes(parsed, "WDC WD10EZEX")
+
+	if fields.UncorrectableSectors != nil {
+		t.Error("UncorrectableSectors debe ser nil para BB en disco no Kingston")
+	}
+}
+
+func TestParseSMARTBuffers_AA_Kingston_ReallocatedSectors(t *testing.T) {
+	// Kingston SA400: atributo AA (bloques defectuosos disponibles) → ReallocatedSectors
+	raw := [6]byte{0x64, 0x00, 0x00, 0x00, 0x00, 0x00} // rawU32 = 100
+	attrs := []struct {
+		id, current, worst uint8
+		raw                [6]byte
+	}{{0xAA, 100, 100, raw}}
+	vals, thrs := buildSMARTBuffers(attrs, map[uint8]uint8{0xAA: 0})
+	parsed := ParseATASMARTBuffers(vals, thrs)
+	fields := MapATAAttributes(parsed, "KINGSTON SA400S37/120G")
+
+	if fields.ReallocatedSectors == nil || fields.ReallocatedSectors.Value == nil {
+		t.Fatal("ReallocatedSectors nil para Kingston AA")
+	}
+	if *fields.ReallocatedSectors.Value != 100 {
+		t.Errorf("ReallocatedSectors esperado 100, got %d", *fields.ReallocatedSectors.Value)
+	}
+}

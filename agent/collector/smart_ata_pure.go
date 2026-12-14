@@ -55,29 +55,31 @@ func ParseATASMARTBuffers(values [512]byte, thresholds [512]byte) []rawATAAttr {
 	return out
 }
 
-// ataAttributeNames es una tabla de nombres comunes para atributos ATA SMART.
+// ataAttributeNames es una tabla de nombres en castellano para atributos ATA SMART.
+// Los nombres siguen la convención de CrystalDiskInfo en español y no incluyen unidades.
 var ataAttributeNames = map[uint8]string{
-	0x01: "Raw Read Error Rate",
-	0x03: "Spin-Up Time",
-	0x04: "Start/Stop Count",
-	0x05: "Reallocated Sectors Count",
-	0x07: "Seek Error Rate",
-	0x09: "Power-On Hours",
-	0x0A: "Spin Retry Count",
-	0x0C: "Power Cycle Count",
-	0xBB: "Uncorrectable Error Count",
-	0xBE: "Airflow Temperature Celsius",
-	0xBF: "G-Sense Error Rate",
-	0xC0: "Power-off Retract Count",
-	0xC1: "Load/Unload Cycle Count",
-	0xC2: "Temperature Celsius",
-	0xC4: "Reallocated Event Count",
-	0xC5: "Current Pending Sector Count",
-	0xC6: "Uncorrectable Sector Count",
-	0xC7: "UltraDMA CRC Error Count",
-	0xE7: "SSD Life Remaining",
-	0xF1: "Total LBAs Written (GB)",
-	0xF2: "Total LBAs Read (GB)",
+	0x01: "Tasa de errores de lectura",
+	0x03: "Tiempo de giro",
+	0x04: "Recuento de inicio/parada",
+	0x05: "Sectores reasignados",
+	0x07: "Tasa de errores de búsqueda",
+	0x09: "Horas de alimentación",
+	0x0A: "Reintentos de giro",
+	0x0C: "Ciclos de alimentación",
+	0xAA: "Bloques defectuosos disponibles",
+	0xBB: "Errores ECC no corregibles",
+	0xBE: "Temperatura del flujo de aire",
+	0xBF: "Tasa de errores del sensor G",
+	0xC0: "Retracción de cabeza no guardada",
+	0xC1: "Ciclos de carga/descarga",
+	0xC2: "Temperatura",
+	0xC4: "Eventos de reasignación",
+	0xC5: "Sectores pendientes",
+	0xC6: "Sectores incorregibles",
+	0xC7: "Errores CRC Ultra DMA",
+	0xE7: "Vida útil de SSD restante",
+	0xF1: "Escrituras del host",
+	0xF2: "Lecturas del host",
 }
 
 // ataSmartFields contiene los campos extraídos de un disco ATA.
@@ -189,7 +191,25 @@ func MapATAAttributes(attrs []rawATAAttr, modelName string) ataSmartFields {
 				f.PendingSectors = mvStatus("invalid")
 			}
 
-		case 0xC6: // Uncorrectable Sector Count
+		case 0xAA: // Bloques defectuosos disponibles (Kingston SA400: verificado)
+			if isKingston {
+				if rawU32 >= 0 && rawU32 <= 10_000_000 {
+					f.ReallocatedSectors = mvOK(rawU32)
+				} else {
+					f.ReallocatedSectors = mvStatus("invalid")
+				}
+			}
+
+		case 0xBB: // Errores ECC no corregibles (Kingston SA400: verificado)
+			if isKingston {
+				if rawU32 >= 0 && rawU32 <= 10_000_000 {
+					f.UncorrectableSectors = mvOK(rawU32)
+				} else {
+					f.UncorrectableSectors = mvStatus("invalid")
+				}
+			}
+
+		case 0xC6: // Sectores incorregibles (genérico)
 			if rawU32 >= 0 && rawU32 <= 10_000_000 {
 				f.UncorrectableSectors = mvOK(rawU32)
 			} else {
