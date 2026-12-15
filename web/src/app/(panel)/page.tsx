@@ -1,7 +1,11 @@
 import { getSession } from '@/lib/dal';
 import { getOverviewData } from '@/lib/dashboard';
 import { AttentionList } from './AttentionList';
+import { OnboardingWizard } from './OnboardingWizard';
 import Link from 'next/link';
+import { db } from '@/db';
+import { organizations } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 
 export default async function PanelHome() {
   const session = await getSession('page');
@@ -21,6 +25,16 @@ export default async function PanelHome() {
   const attentionTotal = attentionCrit + attentionWarn;
   const chartPoints    = buildChartPoints(dayCountArr);
 
+  // Asistente de primeros pasos: solo para admin, sin clientes y sin completar
+  let showWizard = false;
+  if (session.role === 'admin' && clientList.length === 0) {
+    const org = await db.query.organizations.findFirst({
+      columns: { onboardingCompletedAt: true },
+      where:   eq(organizations.id, session.orgId),
+    });
+    showWizard = !org?.onboardingCompletedAt;
+  }
+
   // Clientes para aside: max 8, el resto son los "sin incidencias"
   const withIssues = clientList.filter(c => c.semaphore !== 'ok');
   const withoutIssues = clientList.filter(c => c.semaphore === 'ok');
@@ -29,6 +43,8 @@ export default async function PanelHome() {
 
   return (
     <div style={{ maxWidth: '1680px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+
+      {showWizard && <OnboardingWizard />}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
         <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 600 }}>Vista general</h1>
