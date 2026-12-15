@@ -37,7 +37,8 @@ const created = {
   orgB:        '',
   adminA:      '',
   adminB:      '',
-  techA:       '',
+  techA:       '',  // se desactiva en un test; su sesión se invalida
+  techPerm:    '',  // nunca se desactiva; sesión estable para pruebas de permisos
   multiUser:   '',  // pertenece a orgA y orgB (limita reset-2FA)
   mfaUser:     '',  // tiene 2FA, solo en orgA
   sessions:    [] as string[],
@@ -46,6 +47,7 @@ const created = {
 let sessAdminA = '';
 let sessAdminB = '';
 let sessTech   = '';
+let sessPermTech = '';  // sesión de techPerm, nunca borrada por desactivación
 
 before(async () => {
   if (skip) return;
@@ -81,9 +83,15 @@ before(async () => {
     twoFaMethod: 'totp', totpSecretEncrypted: 'fake-enc', totpVerified: true,
   }).returning();
 
+  // techPerm: técnico que nunca se desactiva; sesión estable para pruebas de permiso
+  const [techPerm] = await db.insert(schema.users).values({
+    email: `test-adj-tech-perm-${Date.now()}@test.invalid`, passwordHash: fake,
+  }).returning();
+
   created.adminA    = adminA.id;
   created.adminB    = adminB.id;
   created.techA     = techA.id;
+  created.techPerm  = techPerm.id;
   created.multiUser = multiUser.id;
   created.mfaUser   = mfaUser.id;
 
@@ -91,6 +99,7 @@ before(async () => {
     { userId: adminA.id,    orgId: orgA.id, role: 'admin' },
     { userId: adminB.id,    orgId: orgB.id, role: 'admin' },
     { userId: techA.id,     orgId: orgA.id, role: 'tecnico' },
+    { userId: techPerm.id,  orgId: orgA.id, role: 'tecnico' },
     { userId: multiUser.id, orgId: orgA.id, role: 'tecnico' },
     { userId: multiUser.id, orgId: orgB.id, role: 'tecnico' },
     { userId: mfaUser.id,   orgId: orgA.id, role: 'tecnico' },
@@ -108,16 +117,17 @@ before(async () => {
     return tok;
   };
 
-  sessAdminA = await makeSession(adminA.id, orgA.id);
-  sessAdminB = await makeSession(adminB.id, orgB.id);
-  sessTech   = await makeSession(techA.id,  orgA.id);
+  sessAdminA   = await makeSession(adminA.id,   orgA.id);
+  sessAdminB   = await makeSession(adminB.id,   orgB.id);
+  sessTech     = await makeSession(techA.id,    orgA.id);
+  sessPermTech = await makeSession(techPerm.id, orgA.id);
 });
 
 after(async () => {
   if (skip) return;
   if (created.sessions.length)
     await db.delete(schema.sessions).where(inArray(schema.sessions.id, created.sessions));
-  const userIds = [created.adminA, created.adminB, created.techA, created.multiUser, created.mfaUser].filter(Boolean);
+  const userIds = [created.adminA, created.adminB, created.techA, created.techPerm, created.multiUser, created.mfaUser].filter(Boolean);
   if (userIds.length)
     await db.delete(schema.userOrganizations).where(inArray(schema.userOrganizations.userId, userIds));
   if (userIds.length)
@@ -280,8 +290,9 @@ describe('POST /api/ajustes/usuarios/[userId]/reset-2fa', () => {
   });
 
   it('técnico no puede reiniciar 2FA', { skip }, async () => {
+    // Usa sessPermTech: sesión de techPerm, nunca afectada por el test de desactivación
     const r = await fetch(`${BASE_URL}/api/ajustes/usuarios/${created.mfaUser}/reset-2fa`, {
-      method: 'POST', headers: auth(sessTech),
+      method: 'POST', headers: auth(sessPermTech),
     });
     assert.equal(r.status, 403);
   });
