@@ -96,7 +96,7 @@ export function OnboardingWizard() {
       const res = await fetch('/api/onboarding/cliente', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ clientName, siteName, publicIp: publicIp.trim() || undefined }),
+        body:    JSON.stringify({ clientName, siteName: siteName.trim() || 'Sede principal', publicIp: publicIp.trim() || undefined }),
       });
       const data = await res.json() as { clientId?: string; fullToken?: string; error?: string };
       if (!res.ok) { setErr(data.error ?? 'Error al crear el cliente.'); return; }
@@ -137,7 +137,6 @@ export function OnboardingWizard() {
       {/* Cabecera */}
       <div className="wizard-header">
         <div className="wizard-header-left">
-          <span className="wizard-icon" aria-hidden="true"><IconFlag /></span>
           <div>
             <h2 className="wizard-title">Primeros pasos</h2>
             <p className="wizard-subtitle">Te guiamos para conectar tu primer equipo.</p>
@@ -183,10 +182,10 @@ export function OnboardingWizard() {
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="wiz-site">Nombre de la oficina</label>
+                <label htmlFor="wiz-site">Nombre de la oficina <span className="form-optional">(opcional)</span></label>
                 <input
-                  id="wiz-site" type="text" className="inp" required
-                  maxLength={200} placeholder="Sede central"
+                  id="wiz-site" type="text" className="inp"
+                  maxLength={200} placeholder="Sede principal"
                   value={siteName} onChange={e => setSiteName(e.target.value)}
                 />
               </div>

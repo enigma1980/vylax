@@ -204,7 +204,7 @@ function NewClientModal({ onClose }: { onClose: () => void }) {
       const res = await fetch('/api/clientes', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ clientName, siteName }),
+        body:    JSON.stringify({ clientName, siteName: siteName.trim() || 'Sede principal' }),
       });
       if (!res.ok) {
         const data = await res.json() as { error?: string };
@@ -280,15 +280,14 @@ function NewClientModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="modal-site-name">Nombre de la primera sede</label>
+                <label htmlFor="modal-site-name">Nombre de la primera sede <span className="form-optional">(opcional)</span></label>
                 <input
                   id="modal-site-name"
                   className="inp"
                   type="text"
                   value={siteName}
                   onChange={e => setSiteName(e.target.value)}
-                  placeholder="Oficina principal"
-                  required
+                  placeholder="Sede principal"
                 />
               </div>
               {error && <div className="form-error">{error}</div>}
