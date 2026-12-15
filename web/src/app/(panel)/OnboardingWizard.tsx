@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
 interface StepOneData {
-  clientId:  string;
-  fullToken: string;
+  clientId: string;
+  tokenId:  string;
+  prefix:   string;   // "gq_enr_XXXXXXXX" (solo display, no secreto)
 }
 
 interface DeviceFound {
@@ -28,12 +29,25 @@ async function probeMsi(): Promise<boolean> {
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
-export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClients: boolean }) {
-  const router  = useRouter();
-  const wizKey  = `gq_wiz_${orgId}`;
+interface WizardProps {
+  orgId:         string;
+  hasClients:    boolean;
+  savedStep?:    2 | 3;
+  savedClientId?: string;
+  savedTokenId?:  string;
+  savedPrefix?:   string;
+}
 
-  const [visible,    setVisible]    = useState(false);   // evita mismatch SSR/CSR
-  const [step,       setStep]       = useState<1 | 2 | 3>(1);
+export function OnboardingWizard({ orgId, hasClients, savedStep, savedClientId, savedTokenId, savedPrefix }: WizardProps) {
+  const router = useRouter();
+
+  // Inicializar desde el estado guardado en servidor
+  const initStepOne: StepOneData | null =
+    savedStep && savedClientId && savedTokenId && savedPrefix
+      ? { clientId: savedClientId, tokenId: savedTokenId, prefix: savedPrefix }
+      : null;
+
+  const [step,       setStep]       = useState<1 | 2 | 3>(savedStep ?? 1);
   const [dismissed,  setDismissed]  = useState(false);
   const [loading,    setLoading]    = useState(false);
   const [err,        setErr]        = useState('');
@@ -44,34 +58,14 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
   const [publicIp,   setPublicIp]   = useState('');
 
   // Paso 2
-  const [stepOne,    setStepOne]    = useState<StepOneData | null>(null);
+  const [stepOne,    setStepOne]    = useState<StepOneData | null>(initStepOne);
   const [msiOk,      setMsiOk]      = useState<boolean | null>(null);
-  const [revealed,   setRevealed]   = useState(false);
   const [copied,     setCopied]     = useState<'token' | 'cmd' | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Paso 3
   const [device,     setDevice]     = useState<DeviceFound | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // Restaurar progreso guardado (y decidir si mostrar el wizard)
-  useEffect(() => {
-    const stored = localStorage.getItem(wizKey);
-    if (stored) {
-      try {
-        const s = JSON.parse(stored) as { step: 2 | 3; clientId: string; fullToken: string };
-        setStep(s.step);
-        setStepOne({ clientId: s.clientId, fullToken: s.fullToken });
-        setVisible(true);
-      } catch {
-        localStorage.removeItem(wizKey);
-        if (!hasClients) setVisible(true);
-      }
-    } else if (!hasClients) {
-      setVisible(true);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     if (step === 2) probeMsi().then(setMsiOk);
@@ -96,13 +90,12 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
     };
   }, [step, stepOne?.clientId, device]);
 
-  if (!visible || dismissed) return null;
+  if (dismissed) return null;
 
   // ── Acciones ───────────────────────────────────────────────────────────────
 
   async function skip() {
     setLoading(true);
-    localStorage.removeItem(wizKey);
     try {
       await fetch('/api/onboarding/completar', { method: 'POST' });
     } finally {
@@ -120,10 +113,23 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ clientName, siteName: siteName.trim() || 'Sede principal', publicIp: publicIp.trim() || undefined }),
       });
-      const data = await res.json() as { clientId?: string; fullToken?: string; error?: string };
+      const data = await res.json() as { clientId?: string; tokenId?: string; prefix?: string; error?: string };
       if (!res.ok) { setErr(data.error ?? 'Error al crear el cliente.'); return; }
-      setStepOne({ clientId: data.clientId!, fullToken: data.fullToken! });
-      localStorage.setItem(wizKey, JSON.stringify({ step: 2, clientId: data.clientId!, fullToken: data.fullToken! }));
+
+      const newStepOne: StepOneData = {
+        clientId: data.clientId!,
+        tokenId:  data.tokenId!,
+        prefix:   `gq_enr_${data.prefix!}`,
+      };
+
+      // Guardar progreso en servidor (sin fullToken)
+      await fetch('/api/onboarding/progreso', {
+        method:  'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ step: 2, clientId: data.clientId!, tokenId: data.tokenId! }),
+      });
+
+      setStepOne(newStepOne);
       setStep(2);
     } catch {
       setErr('Error de red. Inténtalo de nuevo.');
@@ -132,29 +138,43 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
     }
   }
 
-  function copy(type: 'token' | 'cmd') {
+  // Copia el token (o el comando completo) pidiendo el valor real al servidor en el momento
+  async function copy(type: 'token' | 'cmd') {
     if (!stepOne) return;
-    const text = type === 'token'
-      ? stepOne.fullToken
-      : `msiexec /i guaitiq-agent.msi TOKEN=${stepOne.fullToken} SERVER=${window.location.origin} /qn`;
-    navigator.clipboard.writeText(text).catch(() => {});
-    setCopied(type);
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-    copiedTimer.current = setTimeout(() => setCopied(null), 2500);
+    setLoading(true);
+    try {
+      const r = await fetch(`/api/tokens/${stepOne.tokenId}/reveal`, { method: 'POST' });
+      if (!r.ok) return;
+      const d = await r.json() as { token?: string; noToken?: boolean };
+      if (!d.token) return;
+      const text = type === 'token'
+        ? d.token
+        : `msiexec /i guaitiq-agent.msi TOKEN=${d.token} SERVER=${window.location.origin} /qn`;
+      navigator.clipboard.writeText(text).catch(() => {});
+      setCopied(type);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(null), 2500);
+    } catch { /* ignore */ } finally {
+      setLoading(false);
+    }
   }
 
   async function completeOnboarding() {
-    localStorage.removeItem(wizKey);
     await fetch('/api/onboarding/completar', { method: 'POST' });
     setDismissed(true);
     router.refresh();
   }
 
-  // ── Render ─────────────────────────────────────────────────────────────────
+  async function goToStep3() {
+    await fetch('/api/onboarding/progreso', {
+      method:  'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ step: 3 }),
+    });
+    setStep(3);
+  }
 
-  const tokenDisplay = stepOne
-    ? (revealed ? stepOne.fullToken : `gq_enr_${stepOne.fullToken.slice(7, 15)}${'•'.repeat(20)}`)
-    : '';
+  // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
     <div className="wizard-card" role="region" aria-label="Asistente de primeros pasos">
@@ -251,26 +271,17 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
                 Descarga el instalador y ejecútalo. Te pedirá el token durante la instalación.
               </p>
               <div className="install-row">
-                {/* Token display */}
                 <div className="token-reveal-wrap">
                   <code className="token-reveal-code">
-                    {tokenDisplay}
+                    {stepOne.prefix}{'•'.repeat(16)}
                   </code>
                   <button
-                    type="button" className="btn btn-xs btn-secondary"
-                    onClick={() => setRevealed(v => !v)}
-                    aria-label={revealed ? 'Ocultar token' : 'Mostrar token completo'}
-                  >
-                    {revealed ? 'Ocultar' : 'Mostrar'}
-                  </button>
-                  <button
                     type="button" className={`btn btn-xs ${copied === 'token' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => copy('token')}
+                    onClick={() => copy('token')} disabled={loading}
                   >
                     {copied === 'token' ? '✓ Copiado' : 'Copiar token'}
                   </button>
                 </div>
-                {/* MSI download */}
                 {msiOk === null ? null : msiOk ? (
                   <a href="/agent/guaitiq-agent.msi" download className="btn btn-secondary">
                     Descargar instalador (MSI)
@@ -294,11 +305,11 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
               </p>
               <div className="install-row">
                 <code className="cmd-preview">
-                  msiexec /i guaitiq-agent.msi TOKEN=<span className="cmd-token">{stepOne.fullToken.slice(0, 15)}…</span> SERVER=… /qn
+                  msiexec /i guaitiq-agent.msi TOKEN=<span className="cmd-token">{stepOne.prefix}…</span> SERVER=… /qn
                 </code>
                 <button
                   type="button" className={`btn btn-xs ${copied === 'cmd' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => copy('cmd')}
+                  onClick={() => copy('cmd')} disabled={loading}
                 >
                   {copied === 'cmd' ? '✓ Copiado' : 'Copiar comando completo'}
                 </button>
@@ -310,10 +321,7 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
             </p>
 
             <div className="wizard-actions">
-              <button className="btn btn-primary" onClick={() => {
-                if (stepOne) localStorage.setItem(wizKey, JSON.stringify({ step: 3, clientId: stepOne.clientId, fullToken: stepOne.fullToken }));
-                setStep(3);
-              }}>
+              <button className="btn btn-primary" onClick={goToStep3} disabled={loading}>
                 Ya lo tengo instalado →
               </button>
             </div>
@@ -353,14 +361,10 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
               <div className="wiz-token-row">
                 <span className="form-hint">Token:</span>
                 <code className="token-reveal-code" style={{ flex: 1 }}>
-                  {revealed ? stepOne.fullToken : `gq_enr_${stepOne.fullToken.slice(7, 15)}${'•'.repeat(16)}`}
+                  {stepOne.prefix}{'•'.repeat(16)}
                 </code>
-                <button type="button" className="btn btn-xs btn-secondary"
-                  onClick={() => setRevealed(v => !v)} aria-label={revealed ? 'Ocultar token' : 'Mostrar token'}>
-                  {revealed ? 'Ocultar' : 'Mostrar'}
-                </button>
                 <button type="button" className={`btn btn-xs ${copied === 'token' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => copy('token')}>
+                  onClick={() => copy('token')} disabled={loading}>
                   {copied === 'token' ? '✓ Copiado' : 'Copiar token'}
                 </button>
               </div>
@@ -382,14 +386,5 @@ export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClie
 
       </div>
     </div>
-  );
-}
-
-function IconFlag() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-      <line x1="4" y1="22" x2="4" y2="15" />
-    </svg>
   );
 }

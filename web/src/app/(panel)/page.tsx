@@ -4,7 +4,7 @@ import { AttentionList } from './AttentionList';
 import { OnboardingWizard } from './OnboardingWizard';
 import Link from 'next/link';
 import { db } from '@/db';
-import { organizations } from '@/db/schema';
+import { organizations, enrollmentTokens } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
 export default async function PanelHome() {
@@ -26,13 +26,34 @@ export default async function PanelHome() {
   const chartPoints    = buildChartPoints(dayCountArr);
 
   // Asistente de primeros pasos: para admin mientras no se haya completado
+  const hasClients = clientList.length > 0;
   let showWizard = false;
+  let wizStep:   2 | 3 | undefined;
+  let wizClient: string | undefined;
+  let wizToken:  string | undefined;
+  let wizPrefix: string | undefined;
+
   if (session.role === 'admin') {
     const org = await db.query.organizations.findFirst({
-      columns: { onboardingCompletedAt: true },
+      columns: { onboardingCompletedAt: true, onboardingStep: true, onboardingClientId: true, onboardingTokenId: true },
       where:   eq(organizations.id, session.orgId),
     });
-    showWizard = !org?.onboardingCompletedAt;
+    if (!org?.onboardingCompletedAt) {
+      const hasProgress = org?.onboardingStep != null;
+      showWizard = !hasClients || hasProgress;
+      if (hasProgress) {
+        wizStep   = (org!.onboardingStep as 2 | 3);
+        wizClient = org!.onboardingClientId ?? undefined;
+        wizToken  = org!.onboardingTokenId  ?? undefined;
+        if (wizToken) {
+          const tok = await db.query.enrollmentTokens.findFirst({
+            columns: { tokenPrefix: true },
+            where:   eq(enrollmentTokens.id, wizToken),
+          });
+          if (tok) wizPrefix = `gq_enr_${tok.tokenPrefix}`;
+        }
+      }
+    }
   }
 
   // Clientes para aside: max 8, el resto son los "sin incidencias"
@@ -44,7 +65,16 @@ export default async function PanelHome() {
   return (
     <div style={{ maxWidth: '1680px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
 
-      {showWizard && <OnboardingWizard orgId={session.orgId} hasClients={clientList.length > 0} />}
+      {showWizard && (
+        <OnboardingWizard
+          orgId={session.orgId}
+          hasClients={hasClients}
+          savedStep={wizStep}
+          savedClientId={wizClient}
+          savedTokenId={wizToken}
+          savedPrefix={wizPrefix}
+        />
+      )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
         <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 600 }}>Vista general</h1>

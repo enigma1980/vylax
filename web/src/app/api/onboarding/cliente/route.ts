@@ -74,7 +74,8 @@ export async function POST(req: NextRequest) {
       return { clientId: client.id, siteId: site.id, tokenId: token.id };
     });
 
-    return NextResponse.json({ ...result, fullToken: rawToken }, { status: 201 });
+    // Devolvemos el prefix (8 chars) para display; el token completo solo se obtiene via /reveal
+    return NextResponse.json({ ...result, prefix: prefix }, { status: 201 });
   } catch (err) {
     if (err instanceof UnauthenticatedError) {
       return NextResponse.json({ error: 'Sin acceso' }, { status: err.reason === 'forbidden' ? 403 : 401 });

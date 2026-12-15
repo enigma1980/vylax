@@ -82,6 +82,9 @@ export const organizations = pgTable('organizations', {
   slug:                   text('slug').notNull().unique(),
   maxDevices:             integer('max_devices'),
   onboardingCompletedAt:  tstz('onboarding_completed_at'),
+  onboardingStep:         integer('onboarding_step'),
+  onboardingClientId:     uuid('onboarding_client_id'),
+  onboardingTokenId:      uuid('onboarding_token_id'),
   createdAt:              tstz('created_at').notNull().defaultNow(),
 });
 
