@@ -41,7 +41,12 @@ export default async function PlatformLayout({ children }: { children: React.Rea
               Volver al panel
             </a>
           )}
-          <AvatarMenu email={user?.email ?? session.userId} />
+          <AvatarMenu
+            email={user?.email ?? session.userId}
+            orgs={[]}
+            currentOrgId={session.orgId ?? ''}
+            isPlatformAdmin={true}
+          />
         </div>
       </header>
 

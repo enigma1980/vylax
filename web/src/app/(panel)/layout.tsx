@@ -11,16 +11,22 @@ import { BreadcrumbProvider } from '@/lib/breadcrumb';
 export default async function PanelLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession('page');
 
-  const [user, org, pendingResult] = await Promise.all([
+  const [user, org, pendingResult, userOrgsResult] = await Promise.all([
     db.query.users.findFirst({ columns: { email: true, isPlatformAdmin: true }, where: eq(users.id, session.userId) }),
     db.query.organizations.findFirst({ where: eq(organizations.id, session.orgId) }),
     db
       .select({ n: count() })
       .from(devices)
       .where(and(eq(devices.organizationId, session.orgId), eq(devices.status, 'pending_assignment'))),
+    db
+      .select({ id: organizations.id, name: organizations.name })
+      .from(userOrganizations)
+      .innerJoin(organizations, eq(userOrganizations.orgId, organizations.id))
+      .where(eq(userOrganizations.userId, session.userId)),
   ]);
 
   const pendingCount = Number(pendingResult[0]?.n ?? 0);
+  const userOrgs = userOrgsResult ?? [];
 
   return (
     <BreadcrumbProvider>
@@ -31,12 +37,20 @@ export default async function PanelLayout({ children }: { children: React.ReactN
             <img src="/guaitiq-logo-blanco.png" alt="Guaitiq" height={28} style={{ display: 'block' }} />
           </a>
 
-          <HeaderBreadcrumb orgName={org?.name ?? '…'} />
+          <HeaderBreadcrumb
+            orgs={userOrgs}
+            currentOrgId={session.orgId}
+          />
 
           <SearchBar />
 
           <div className="panel-header-right">
-            <AvatarMenu email={user?.email ?? session.userId} />
+            <AvatarMenu
+              email={user?.email ?? session.userId}
+              orgs={userOrgs}
+              currentOrgId={session.orgId}
+              isPlatformAdmin={user?.isPlatformAdmin ?? false}
+            />
           </div>
         </header>
 
