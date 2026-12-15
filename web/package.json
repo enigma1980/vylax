@@ -29,6 +29,7 @@
     "test:enroll": "dotenv -e .env.local -- tsx --test test/enroll-ip-revoke.test.ts",
     "test:enroll-max-devices": "dotenv -e .env.local -- tsx --test test/enroll-max-devices.test.ts",
     "test:invitaciones": "dotenv -e .env.local -- tsx --test test/invitaciones.test.ts",
+    "test:activar-publico": "tsx --test test/activar-publico.test.ts",
     "test:clientes": "dotenv -e .env.local -- tsx --test test/clientes.test.ts",
     "test:client-devices": "dotenv -e .env.local -- tsx --test test/client-devices.test.ts",
     "test:sites-tokens": "dotenv -e .env.local -- tsx --test test/sites-tokens.test.ts",

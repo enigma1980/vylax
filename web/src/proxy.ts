@@ -14,7 +14,9 @@ function isPublic(pathname: string): boolean {
   return (
     pathname.startsWith('/v1/') ||
     pathname.startsWith('/login') ||
+    pathname.startsWith('/activar') ||
     pathname.startsWith('/api/auth/') ||
+    pathname.startsWith('/api/activar') ||
     pathname.startsWith('/_next/') ||
     pathname === '/favicon.ico'
   );
