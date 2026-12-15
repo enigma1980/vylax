@@ -77,10 +77,12 @@ const tstz = (name: string) => timestamp(name, { withTimezone: true });
 // Organizaciones (inquilinos del SaaS)
 // ---------------------------------------------------------------------------
 export const organizations = pgTable('organizations', {
-  id:        uuid('id').primaryKey().defaultRandom(),
-  name:      text('name').notNull(),
-  slug:      text('slug').notNull().unique(),
-  createdAt: tstz('created_at').notNull().defaultNow(),
+  id:                     uuid('id').primaryKey().defaultRandom(),
+  name:                   text('name').notNull(),
+  slug:                   text('slug').notNull().unique(),
+  maxDevices:             integer('max_devices'),
+  onboardingCompletedAt:  tstz('onboarding_completed_at'),
+  createdAt:              tstz('created_at').notNull().defaultNow(),
 });
 
 // ---------------------------------------------------------------------------
@@ -100,6 +102,10 @@ export const users = pgTable('users', {
   emailCodeAttempts:     integer('email_code_attempts').notNull().default(0),
   passwordAttempts:      integer('password_attempts').notNull().default(0),
   passwordLockedUntil:   tstz('password_locked_until'),
+  name:                  text('name'),
+  isPlatformAdmin:       boolean('is_platform_admin').notNull().default(false),
+  termsAcceptedVersion:  text('terms_accepted_version'),
+  termsAcceptedAt:       tstz('terms_accepted_at'),
   createdAt:             tstz('created_at').notNull().defaultNow(),
   updatedAt:             tstz('updated_at').notNull().defaultNow(),
 });
@@ -110,12 +116,40 @@ export const users = pgTable('users', {
 export const userOrganizations = pgTable(
   'user_organizations',
   {
-    userId: uuid('user_id').notNull().references(() => users.id),
-    orgId:  uuid('org_id').notNull().references(() => organizations.id),
-    role:   text('role').notNull(), // 'admin' | 'technician'
+    userId:    uuid('user_id').notNull().references(() => users.id),
+    orgId:     uuid('org_id').notNull().references(() => organizations.id),
+    role:      text('role').notNull(), // 'admin' | 'technician'
+    active:    boolean('active').notNull().default(true),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.orgId] })],
+);
+
+// ---------------------------------------------------------------------------
+// Tokens de invitación (un solo uso, 7 días)
+// ---------------------------------------------------------------------------
+export const invitationTokens = pgTable(
+  'invitation_tokens',
+  {
+    id:                uuid('id').primaryKey().defaultRandom(),
+    tokenHash:         text('token_hash').notNull(),
+    tokenPrefix:       varchar('token_prefix', { length: 8 }).notNull(),
+    orgId:             uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    role:              text('role').notNull(), // 'admin' | 'technician'
+    email:             text('email').notNull(),
+    inviteeName:       text('invitee_name'),
+    invitedByUserId:   uuid('invited_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    usedAt:            tstz('used_at'),
+    usedByUserId:      uuid('used_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    revokedAt:         tstz('revoked_at'),
+    expiresAt:         tstz('expires_at').notNull(),
+    createdAt:         tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('inv_tokens_org_idx').on(t.orgId),
+    index('inv_tokens_prefix_idx').on(t.tokenPrefix),
+    index('inv_tokens_email_idx').on(t.email),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -484,10 +518,17 @@ export const findings = pgTable(
 // Relaciones (necesarias para db.query.xxx)
 // ---------------------------------------------------------------------------
 export const organizationsRelations = relations(organizations, ({ many }) => ({
-  memberships: many(userOrganizations),
-  clients:     many(clients),
-  tokens:      many(enrollmentTokens),
-  devices:     many(devices),
+  memberships:       many(userOrganizations),
+  clients:           many(clients),
+  tokens:            many(enrollmentTokens),
+  devices:           many(devices),
+  invitationTokens:  many(invitationTokens),
+}));
+
+export const invitationTokensRelations = relations(invitationTokens, ({ one }) => ({
+  organization: one(organizations, { fields: [invitationTokens.orgId],           references: [organizations.id] }),
+  invitedBy:    one(users,         { fields: [invitationTokens.invitedByUserId],  references: [users.id] }),
+  usedBy:       one(users,         { fields: [invitationTokens.usedByUserId],     references: [users.id] }),
 }));
 
 export const devicesRelations = relations(devices, ({ one, many }) => ({

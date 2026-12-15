@@ -7,6 +7,7 @@ import {
   deviceCurrentState,
   sites,
   agentEvents,
+  organizations,
 } from '@/db/schema';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import {
@@ -185,7 +186,27 @@ async function handleEnroll(
       }).onConflictDoNothing();
     }
   } else {
-    // Alta nueva
+    // Alta nueva: comprobar límite de equipos de la organización
+    const orgRow = await db.query.organizations.findFirst({
+      columns: { maxDevices: true },
+      where: eq(organizations.id, orgId),
+    });
+    if (orgRow?.maxDevices != null) {
+      const [{ n }] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(devices)
+        .where(and(
+          eq(devices.organizationId, orgId),
+          sql`${devices.status} IN ('active', 'pending_assignment', 'pending_approval')`,
+        ));
+      if (n >= orgRow.maxDevices) {
+        return NextResponse.json(
+          { error: `Límite de equipos alcanzado (máx. ${orgRow.maxDevices}).` },
+          { status: 403 },
+        );
+      }
+    }
+
     deviceStatus = matchedToken.clientId ? 'active' : 'pending_assignment';
     const inserted = await db
       .insert(devices)
