@@ -622,7 +622,7 @@ html, body {
 .wizard-body  { padding: 20px 24px 24px; }
 .wizard-desc  { font-size: 13px; color: var(--text-sec); margin: 0 0 16px; line-height: 1.5; }
 .wizard-form  { display: flex; flex-direction: column; }
-.wizard-fields { display: flex; flex-direction: column; gap: 12px; max-width: 480px; }
+.wizard-fields { display: flex; flex-direction: column; max-width: 480px; }
 .form-optional { font-size: 11px; color: var(--text-sec); font-weight: 400; }
 .form-hint    { font-size: 11px; color: var(--text-sec); display: block; margin-top: 3px; }
 .wizard-actions { margin-top: 20px; display: flex; gap: 10px; }
@@ -681,3 +681,45 @@ html, body {
 .device-check { font-size: 20px; color: var(--green); flex-shrink: 0; }
 .device-connected-title { font-size: 15px; font-weight: 700; margin: 0 0 2px; color: var(--green); }
 .device-connected-sub   { font-size: 12px; color: var(--text-sec); margin: 0; }
+
+/* ── Clases generales faltantes (completado en parte 5-6) ────────────────── */
+
+/* Boton secundario */
+.btn-secondary { background: var(--active-nav); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover:not(:disabled) { border-color: #334155; background: var(--bg); }
+.btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
+
+/* form-group / form-input: alias de form-field / inp para consistencia */
+.form-group { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1rem; }
+.form-group label { font-size: 0.875rem; color: var(--text-sec); font-weight: 500; }
+.form-input {
+  background: var(--input-bg); border: 1px solid var(--border);
+  border-radius: var(--radius); color: var(--text);
+  font: inherit; font-size: 0.9rem; padding: 0.5rem 0.75rem;
+  outline: none; transition: border-color 0.15s; width: 100%;
+}
+.form-input:focus { border-color: var(--accent); }
+.form-input::placeholder { color: #475569; }
+
+/* Modal de confirmacion / accion */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0,0,0,0.65);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+}
+.modal-box {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 16px; padding: 28px;
+  width: 100%; max-width: 440px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.modal-title   { font-size: 16px; font-weight: 600; margin: 0; }
+.modal-body    { font-size: 13px; color: var(--text-sec); margin: 0; line-height: 1.5; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* Botones dentro de wizard-actions: sin forzar ancho completo */
+.wizard-actions .btn { width: auto; }
+
+/* wizard-icon: icono SVG en lugar del emoji */
+.wizard-icon { flex-shrink: 0; color: var(--accent); display: flex; align-items: center; }

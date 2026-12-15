@@ -137,7 +137,7 @@ export function OnboardingWizard() {
       {/* Cabecera */}
       <div className="wizard-header">
         <div className="wizard-header-left">
-          <span className="wizard-emoji" aria-hidden="true">🚀</span>
+          <span className="wizard-icon" aria-hidden="true"><IconFlag /></span>
           <div>
             <h2 className="wizard-title">Primeros pasos</h2>
             <p className="wizard-subtitle">Te guiamos para conectar tu primer equipo.</p>
@@ -173,33 +173,33 @@ export function OnboardingWizard() {
               Crea el primer cliente de tu organización. Generaremos automáticamente su sede y el token de instalación del agente.
             </p>
             <div className="wizard-fields">
-              <div className="form-group">
+              <div className="form-field">
                 <label htmlFor="wiz-client">Nombre del cliente</label>
                 <input
-                  id="wiz-client" type="text" className="form-input" required
+                  id="wiz-client" type="text" className="inp" required
                   maxLength={200} placeholder="Empresa Ejemplo S.L."
                   value={clientName} onChange={e => setClientName(e.target.value)}
                   autoFocus
                 />
               </div>
-              <div className="form-group">
+              <div className="form-field">
                 <label htmlFor="wiz-site">Nombre de la oficina</label>
                 <input
-                  id="wiz-site" type="text" className="form-input" required
+                  id="wiz-site" type="text" className="inp" required
                   maxLength={200} placeholder="Sede central"
                   value={siteName} onChange={e => setSiteName(e.target.value)}
                 />
               </div>
-              <div className="form-group">
+              <div className="form-field">
                 <label htmlFor="wiz-ip">
                   IP pública de la oficina <span className="form-optional">(opcional)</span>
                 </label>
                 <input
-                  id="wiz-ip" type="text" className="form-input"
+                  id="wiz-ip" type="text" className="inp"
                   placeholder="203.0.113.10"
                   value={publicIp} onChange={e => setPublicIp(e.target.value)}
                 />
-                <span className="form-hint">Si la indicas, el agente solo podrá inscribirse desde esa IP.</span>
+                <span className="form-hint">Los equipos que se conecten desde esta IP se asignarán automáticamente a esta oficina; los demás (por ejemplo, portátiles en casa) irán a &lsquo;Remotos / sin sede&rsquo;.</span>
               </div>
             </div>
             {err && <p className="form-error">{err}</p>}
@@ -339,5 +339,14 @@ export function OnboardingWizard() {
 
       </div>
     </div>
+  );
+}
+
+function IconFlag() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+      <line x1="4" y1="22" x2="4" y2="15" />
+    </svg>
   );
 }
