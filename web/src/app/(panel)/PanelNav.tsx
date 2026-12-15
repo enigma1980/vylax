@@ -3,10 +3,11 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 interface NavProps {
-  pendingCount: number;
+  pendingCount:    number;
+  isPlatformAdmin: boolean;
 }
 
-export function PanelNav({ pendingCount }: NavProps) {
+export function PanelNav({ pendingCount, isPlatformAdmin }: NavProps) {
   const pathname = usePathname();
 
   function active(href: string) {
@@ -40,6 +41,11 @@ export function PanelNav({ pendingCount }: NavProps) {
       <NavLink href="/ajustes" label="Ajustes" active={active('/ajustes')}>
         <IconSettings />
       </NavLink>
+      {isPlatformAdmin && (
+        <NavLink href="/plataforma" label="Plataforma" active={active('/plataforma')}>
+          <IconPlatform />
+        </NavLink>
+      )}
     </nav>
   );
 }
@@ -105,6 +111,14 @@ function IconSettings() {
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <circle cx="12" cy="12" r="3" />
       <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2" />
+    </svg>
+  );
+}
+function IconPlatform() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
     </svg>
   );
 }

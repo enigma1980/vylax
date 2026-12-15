@@ -1,5 +1,5 @@
 import { db } from '@/db';
-import { userOrganizations, organizations } from '@/db/schema';
+import { userOrganizations, organizations, users } from '@/db/schema';
 import { eq, inArray } from 'drizzle-orm';
 import { getPostMfaSession } from '@/lib/dal';
 import { OrgSelect } from './OrgSelect';
@@ -7,9 +7,15 @@ import { OrgSelect } from './OrgSelect';
 export default async function OrganizacionPage() {
   const session = await getPostMfaSession();
 
-  const memberships = await db.query.userOrganizations.findMany({
-    where: eq(userOrganizations.userId, session.userId),
-  });
+  const [memberships, user] = await Promise.all([
+    db.query.userOrganizations.findMany({
+      where: eq(userOrganizations.userId, session.userId),
+    }),
+    db.query.users.findFirst({
+      columns: { isPlatformAdmin: true },
+      where: eq(users.id, session.userId),
+    }),
+  ]);
 
   const orgIds = memberships.map(m => m.orgId);
   const orgsData = orgIds.length > 0
@@ -25,5 +31,5 @@ export default async function OrganizacionPage() {
     role: m.role,
   }));
 
-  return <OrgSelect orgs={orgs} />;
+  return <OrgSelect orgs={orgs} isPlatformAdmin={user?.isPlatformAdmin ?? false} />;
 }

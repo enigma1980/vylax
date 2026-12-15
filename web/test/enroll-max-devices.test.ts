@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import {
   sha256hex,
@@ -58,15 +58,17 @@ before(async () => {
 
 after(async () => {
   if (skip || !sql) return;
-  if (cleanup.devices.length) {
-    await db.delete(schema.devices).where(
-      eq(schema.devices.organizationId, orgId),
-    );
+  const devIds = cleanup.devices;
+  if (devIds.length) {
+    await db.delete(schema.deviceCurrentState).where(inArray(schema.deviceCurrentState.deviceId, devIds));
+    await db.delete(schema.agentEvents).where(inArray(schema.agentEvents.deviceId, devIds));
+    await db.delete(schema.devices).where(inArray(schema.devices.id, devIds));
   }
-  for (const id of cleanup.orgs) {
-    await db.delete(schema.organizations).where(eq(schema.organizations.id, id));
+  await db.delete(schema.enrollmentTokens).where(eq(schema.enrollmentTokens.organizationId, orgId));
+  if (cleanup.orgs.length) {
+    await db.delete(schema.organizations).where(inArray(schema.organizations.id, cleanup.orgs));
   }
-  await sql.end();
+  await sql.end({ timeout: 5 });
 });
 
 describe('enroll max_devices', { skip: skip || false }, () => {

@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { db } from '@/db';
-import { sessions, userOrganizations } from '@/db/schema';
+import { sessions, userOrganizations, users } from '@/db/schema';
 import { eq, and, gt } from 'drizzle-orm';
 import { SESSION_COOKIE, hashToken, touchSession, INACTIVE_TIMEOUT_MS } from '@/lib/auth/session';
 
@@ -103,4 +103,49 @@ export async function getPostMfaSession() {
   if (!session.mfaVerifiedAt) redirect('/login/verificacion');
 
   return session;
+}
+
+// ---------------------------------------------------------------------------
+// getPlatformSession — para las rutas de la consola /plataforma/
+// Requiere MFA verificado e is_platform_admin = true; NO requiere orgId.
+// ---------------------------------------------------------------------------
+export interface PlatformSessionData {
+  sessionId: string;
+  userId:    string;
+  orgId:     string | null;
+  role:      string | null;
+}
+
+export async function getPlatformSession(context: 'page' | 'route' = 'page'): Promise<PlatformSessionData> {
+  const session = await resolveRawSession();
+
+  if (!session) {
+    if (context === 'page') redirect('/login');
+    throw new UnauthenticatedError('no_session');
+  }
+  if (!session.mfaVerifiedAt) {
+    if (context === 'page') redirect('/login/verificacion');
+    throw new UnauthenticatedError('partial_session');
+  }
+
+  const user = await db.query.users.findFirst({
+    columns: { isPlatformAdmin: true },
+    where: eq(users.id, session.userId),
+  });
+  if (!user?.isPlatformAdmin) {
+    if (context === 'page') redirect('/');
+    throw new UnauthenticatedError('forbidden');
+  }
+
+  await touchSession(session.id);
+
+  let role: string | null = null;
+  if (session.orgId) {
+    const m = await db.query.userOrganizations.findFirst({
+      where: and(eq(userOrganizations.userId, session.userId), eq(userOrganizations.orgId, session.orgId)),
+    });
+    role = m?.role ?? null;
+  }
+
+  return { sessionId: session.id, userId: session.userId, orgId: session.orgId ?? null, role };
 }

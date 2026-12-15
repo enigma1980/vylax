@@ -12,7 +12,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
   const session = await getSession('page');
 
   const [user, org, pendingResult] = await Promise.all([
-    db.query.users.findFirst({ where: eq(users.id, session.userId) }),
+    db.query.users.findFirst({ columns: { email: true, isPlatformAdmin: true }, where: eq(users.id, session.userId) }),
     db.query.organizations.findFirst({ where: eq(organizations.id, session.orgId) }),
     db
       .select({ n: count() })
@@ -41,7 +41,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
         </header>
 
         <div className="panel-body">
-          <PanelNav pendingCount={pendingCount} />
+          <PanelNav pendingCount={pendingCount} isPlatformAdmin={user?.isPlatformAdmin ?? false} />
           <main className="panel-content">
             {children}
           </main>
