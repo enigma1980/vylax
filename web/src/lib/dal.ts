@@ -67,6 +67,7 @@ export async function getSession(context: 'page' | 'route' = 'page'): Promise<Se
     where: and(
       eq(userOrganizations.userId, session.userId),
       eq(userOrganizations.orgId,  session.orgId),
+      eq(userOrganizations.active, true),
     ),
   });
   if (!membership) {
@@ -141,6 +142,7 @@ export async function requireOrgAdmin(orgId: string): Promise<{ userId: string }
       eq(userOrganizations.userId, session.userId),
       eq(userOrganizations.orgId, orgId),
       eq(userOrganizations.role, 'admin'),
+      eq(userOrganizations.active, true),
     ),
   });
   if (!m) throw new UnauthenticatedError('forbidden');

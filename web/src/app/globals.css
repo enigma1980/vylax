@@ -455,3 +455,126 @@ html, body {
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 14px;
 }
+
+/* ── Ajustes ──────────────────────────────────────────────────────────────── */
+.settings-wrap { max-width: 760px; }
+.settings-grid { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+.settings-card {
+  display: flex; align-items: center; gap: 16px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 18px 20px; text-decoration: none; color: var(--text);
+  transition: border-color .15s, background .15s;
+}
+.settings-card:hover { border-color: var(--accent); background: var(--active-nav); }
+.settings-icon {
+  flex-shrink: 0; width: 40px; height: 40px; border-radius: 10px;
+  background: var(--active-nav); display: flex; align-items: center; justify-content: center;
+  color: var(--accent);
+}
+.settings-name { font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+.settings-desc { font-size: 12px; color: var(--text-sec); }
+
+/* ── Encabezado de pagina con accion ─────────────────────────────────────── */
+.page-header {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; margin-bottom: 24px; flex-wrap: wrap;
+}
+.page-title { font-size: 1.25rem; font-weight: 700; margin: 0 0 2px; }
+.page-sub   { font-size: 0.8rem; color: var(--text-sec); margin: 0; }
+
+/* ── Tarjeta de seccion ──────────────────────────────────────────────────── */
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); margin-bottom: 20px; overflow: hidden;
+}
+.card-header { padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
+.card-title  { font-size: 0.95rem; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
+
+/* ── Tabla de datos ──────────────────────────────────────────────────────── */
+.table-wrap { overflow-x: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.data-table th {
+  text-align: left; padding: 10px 16px; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--text-sec);
+  border-bottom: 1px solid var(--border); background: var(--card);
+}
+.data-table td { padding: 11px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.data-table tr:last-child td { border-bottom: none; }
+.data-table tr:hover td { background: var(--active-nav); }
+.row-inactive td { opacity: .65; }
+.empty-state { padding: 28px 20px; text-align: center; font-size: 13px; color: var(--text-sec); }
+
+/* ── Usuario en tabla ────────────────────────────────────────────────────── */
+.user-cell  { display: flex; align-items: center; gap: 10px; }
+.avatar-sm  {
+  flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 11px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; letter-spacing: .03em;
+}
+.avatar-inactive { background: var(--text-sec); }
+.user-name  { font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
+.user-email { font-size: 11px; color: var(--text-sec); }
+.you-badge  {
+  display: inline-block; font-size: 10px; font-weight: 600;
+  background: var(--accent); color: #fff; border-radius: 4px; padding: 1px 5px;
+}
+
+/* ── Insignias de rol y 2FA ──────────────────────────────────────────────── */
+.badge-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px;
+  font-size: 11px; font-weight: 600; background: var(--active-nav); color: var(--text-sec);
+}
+.role-badge {
+  display: inline-block; font-size: 11px; font-weight: 600; border-radius: 5px;
+  padding: 2px 8px; border: 1px solid;
+}
+.role-badge.admin   { background: #e9f1ff; border-color: #c5d6ff; color: #2b5bbf; }
+.role-badge.tecnico { background: var(--active-nav); border-color: var(--border); color: var(--text-sec); }
+.mfa-ok   { font-size: 12px; color: #22993a; font-weight: 500; }
+.mfa-no   { font-size: 12px; color: var(--text-sec); }
+.text-muted { color: var(--text-sec); font-size: 12px; }
+
+/* ── Fila de acciones ────────────────────────────────────────────────────── */
+.action-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ── Botones adicionales ─────────────────────────────────────────────────── */
+.btn-xs { font-size: 11px !important; padding: 4px 10px !important; }
+.btn-danger {
+  background: #d9534f; color: #fff; border: 1px solid transparent;
+  border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s;
+}
+.btn-danger:hover:not(:disabled) { background: #c9302c; }
+.btn-danger-outline {
+  background: transparent; color: #d9534f; border: 1px solid #d9534f;
+  border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s, color .15s;
+}
+.btn-danger-outline:hover:not(:disabled) { background: #d9534f; color: #fff; }
+.btn-disabled { opacity: .45; cursor: not-allowed !important; }
+.w-full  { width: 100%; }
+.mt-sm   { margin-top: 10px; }
+.mt-md   { margin-top: 20px; }
+
+/* ── Enlace de invitacion ────────────────────────────────────────────────── */
+.token-box {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--active-nav); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px; margin: 14px 0;
+  word-break: break-all;
+}
+.token-link { font-family: monospace; font-size: 11px; flex: 1; color: var(--text-sec); }
+.token-copy { flex-shrink: 0; }
+.form-ok { font-size: 13px; color: #22993a; margin: 8px 0 0; }
+
+/* ── Alertas ─────────────────────────────────────────────────────────────── */
+.alert {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13px;
+}
+.alert-error { background: #fff1f0; border: 1px solid #ffa39e; color: #c0392b; }
+.alert-close {
+  background: none; border: none; cursor: pointer; font-size: 16px;
+  color: inherit; padding: 0 4px; flex-shrink: 0;
+}
