@@ -46,6 +46,16 @@ export function generateDeviceSecret(): string {
   return 'gq_sec_' + randomBytes(32).toString('base64url');
 }
 
+/** Genera un token de invitación: 32 bytes hex (64 chars) */
+export function generateInvitationToken(): string {
+  return randomBytes(32).toString('hex');
+}
+
+/** Extrae los 8 primeros caracteres del token de invitación */
+export function invitationTokenPrefix(token: string): string {
+  return token.slice(0, 8);
+}
+
 /** Extrae los 8 primeros caracteres del token (después del prefijo de 7 chars) */
 export function tokenPrefix(token: string): string {
   // token = "gq_enr_<base64url>" (o legado "vx_enr_<base64url>") → prefijo = chars 7..15

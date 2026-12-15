@@ -45,5 +45,6 @@ export default async function PlataformaPage() {
     }));
   }
 
-  return <PlataformaView orgs={orgList} />;
+  const hasSmtp = !!process.env.SMTP_HOST;
+  return <PlataformaView orgs={orgList} hasSmtp={hasSmtp} />;
 }

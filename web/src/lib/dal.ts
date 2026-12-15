@@ -116,6 +116,39 @@ export interface PlatformSessionData {
   role:      string | null;
 }
 
+// ---------------------------------------------------------------------------
+// requireOrgAdmin — para rutas que necesitan ser org-admin O platform-admin
+// Si es platform admin: acceso libre a cualquier org.
+// Si es admin de esa org: acceso.
+// En cualquier otro caso: lanza UnauthenticatedError('forbidden').
+// ---------------------------------------------------------------------------
+export async function requireOrgAdmin(orgId: string): Promise<{ userId: string }> {
+  const session = await resolveRawSession();
+  if (!session) throw new UnauthenticatedError('no_session');
+  if (!session.mfaVerifiedAt) throw new UnauthenticatedError('partial_session');
+
+  const user = await db.query.users.findFirst({
+    columns: { isPlatformAdmin: true },
+    where: eq(users.id, session.userId),
+  });
+  if (user?.isPlatformAdmin) {
+    await touchSession(session.id);
+    return { userId: session.userId };
+  }
+
+  const m = await db.query.userOrganizations.findFirst({
+    where: and(
+      eq(userOrganizations.userId, session.userId),
+      eq(userOrganizations.orgId, orgId),
+      eq(userOrganizations.role, 'admin'),
+    ),
+  });
+  if (!m) throw new UnauthenticatedError('forbidden');
+
+  await touchSession(session.id);
+  return { userId: session.userId };
+}
+
 export async function getPlatformSession(context: 'page' | 'route' = 'page'): Promise<PlatformSessionData> {
   const session = await resolveRawSession();
 
