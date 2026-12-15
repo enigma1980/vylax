@@ -723,3 +723,6 @@ html, body {
 
 /* wizard-icon: icono SVG en lugar del emoji */
 .wizard-icon { flex-shrink: 0; color: var(--accent); display: flex; align-items: center; }
+
+/* Token row en paso 3 del wizard */
+.wiz-token-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }

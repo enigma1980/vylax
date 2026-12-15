@@ -25,9 +25,9 @@ export default async function PanelHome() {
   const attentionTotal = attentionCrit + attentionWarn;
   const chartPoints    = buildChartPoints(dayCountArr);
 
-  // Asistente de primeros pasos: solo para admin, sin clientes y sin completar
+  // Asistente de primeros pasos: para admin mientras no se haya completado
   let showWizard = false;
-  if (session.role === 'admin' && clientList.length === 0) {
+  if (session.role === 'admin') {
     const org = await db.query.organizations.findFirst({
       columns: { onboardingCompletedAt: true },
       where:   eq(organizations.id, session.orgId),
@@ -44,7 +44,7 @@ export default async function PanelHome() {
   return (
     <div style={{ maxWidth: '1680px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
 
-      {showWizard && <OnboardingWizard />}
+      {showWizard && <OnboardingWizard orgId={session.orgId} hasClients={clientList.length > 0} />}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
         <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 600 }}>Vista general</h1>

@@ -28,9 +28,11 @@ async function probeMsi(): Promise<boolean> {
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
-export function OnboardingWizard() {
-  const router = useRouter();
+export function OnboardingWizard({ orgId, hasClients }: { orgId: string; hasClients: boolean }) {
+  const router  = useRouter();
+  const wizKey  = `gq_wiz_${orgId}`;
 
+  const [visible,    setVisible]    = useState(false);   // evita mismatch SSR/CSR
   const [step,       setStep]       = useState<1 | 2 | 3>(1);
   const [dismissed,  setDismissed]  = useState(false);
   const [loading,    setLoading]    = useState(false);
@@ -51,6 +53,25 @@ export function OnboardingWizard() {
   // Paso 3
   const [device,     setDevice]     = useState<DeviceFound | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Restaurar progreso guardado (y decidir si mostrar el wizard)
+  useEffect(() => {
+    const stored = localStorage.getItem(wizKey);
+    if (stored) {
+      try {
+        const s = JSON.parse(stored) as { step: 2 | 3; clientId: string; fullToken: string };
+        setStep(s.step);
+        setStepOne({ clientId: s.clientId, fullToken: s.fullToken });
+        setVisible(true);
+      } catch {
+        localStorage.removeItem(wizKey);
+        if (!hasClients) setVisible(true);
+      }
+    } else if (!hasClients) {
+      setVisible(true);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (step === 2) probeMsi().then(setMsiOk);
@@ -75,12 +96,13 @@ export function OnboardingWizard() {
     };
   }, [step, stepOne?.clientId, device]);
 
-  if (dismissed) return null;
+  if (!visible || dismissed) return null;
 
   // ── Acciones ───────────────────────────────────────────────────────────────
 
   async function skip() {
     setLoading(true);
+    localStorage.removeItem(wizKey);
     try {
       await fetch('/api/onboarding/completar', { method: 'POST' });
     } finally {
@@ -101,6 +123,7 @@ export function OnboardingWizard() {
       const data = await res.json() as { clientId?: string; fullToken?: string; error?: string };
       if (!res.ok) { setErr(data.error ?? 'Error al crear el cliente.'); return; }
       setStepOne({ clientId: data.clientId!, fullToken: data.fullToken! });
+      localStorage.setItem(wizKey, JSON.stringify({ step: 2, clientId: data.clientId!, fullToken: data.fullToken! }));
       setStep(2);
     } catch {
       setErr('Error de red. Inténtalo de nuevo.');
@@ -121,6 +144,7 @@ export function OnboardingWizard() {
   }
 
   async function completeOnboarding() {
+    localStorage.removeItem(wizKey);
     await fetch('/api/onboarding/completar', { method: 'POST' });
     setDismissed(true);
     router.refresh();
@@ -286,7 +310,10 @@ export function OnboardingWizard() {
             </p>
 
             <div className="wizard-actions">
-              <button className="btn btn-primary" onClick={() => setStep(3)}>
+              <button className="btn btn-primary" onClick={() => {
+                if (stepOne) localStorage.setItem(wizKey, JSON.stringify({ step: 3, clientId: stepOne.clientId, fullToken: stepOne.fullToken }));
+                setStep(3);
+              }}>
                 Ya lo tengo instalado →
               </button>
             </div>
@@ -319,6 +346,23 @@ export function OnboardingWizard() {
                 <a href={`/equipos/${device.deviceId}`} className="btn btn-primary">
                   Ver ficha del equipo →
                 </a>
+              </div>
+            )}
+
+            {stepOne && (
+              <div className="wiz-token-row">
+                <span className="form-hint">Token:</span>
+                <code className="token-reveal-code" style={{ flex: 1 }}>
+                  {revealed ? stepOne.fullToken : `gq_enr_${stepOne.fullToken.slice(7, 15)}${'•'.repeat(16)}`}
+                </code>
+                <button type="button" className="btn btn-xs btn-secondary"
+                  onClick={() => setRevealed(v => !v)} aria-label={revealed ? 'Ocultar token' : 'Mostrar token'}>
+                  {revealed ? 'Ocultar' : 'Mostrar'}
+                </button>
+                <button type="button" className={`btn btn-xs ${copied === 'token' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => copy('token')}>
+                  {copied === 'token' ? '✓ Copiado' : 'Copiar token'}
+                </button>
               </div>
             )}
 
