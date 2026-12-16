@@ -16,9 +16,10 @@ interface Props {
   tokenId:           string;
   tokenPrefix:       string; // 8 chars almacenados en BD
   hasEncryptedToken: boolean;
+  agentServerUrl:    string;
 }
 
-export function TokenCopyPanel({ tokenId, tokenPrefix, hasEncryptedToken }: Props) {
+export function TokenCopyPanel({ tokenId, tokenPrefix, hasEncryptedToken, agentServerUrl }: Props) {
   const [msiOk,  setMsiOk]  = useState<boolean | null>(null);
   const [copied, setCopied] = useState<'token' | 'cmd' | null>(null);
   const [err,    setErr]    = useState<string | null>(null);
@@ -52,8 +53,7 @@ export function TokenCopyPanel({ tokenId, tokenPrefix, hasEncryptedToken }: Prop
     try {
       const t = await fetchFull();
       if (!t) { setErr('Token no recuperable. Regenera el token para poder copiarlo.'); return; }
-      const server = window.location.origin;
-      await navigator.clipboard.writeText(`msiexec /i guaitiq-agent.msi TOKEN=${t} SERVER=${server} /qn`);
+      await navigator.clipboard.writeText(`msiexec /i guaitiq-agent.msi TOKEN=${t} SERVER=${agentServerUrl} /qn`);
       setCopied('cmd'); setTimeout(() => setCopied(null), 2000);
     } catch (e) { setErr(e instanceof Error ? e.message : 'Error'); }
   }

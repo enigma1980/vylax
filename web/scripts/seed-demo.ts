@@ -11,6 +11,11 @@ import { eq, and, inArray, or } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import { normalizeSerial, normalizeModel, normalizeMeasuredValue, isGenericSerial } from '../src/lib/disk-identity.js';
 
+if (process.env.NODE_ENV === 'production') {
+  console.error('dev:seed-demo no está permitido en producción (NODE_ENV=production)');
+  process.exit(1);
+}
+
 const sql = postgres(process.env.DATABASE_URL!);
 const db  = drizzle(sql, { schema });
 

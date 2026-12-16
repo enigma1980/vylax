@@ -7,6 +7,11 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../src/db/schema.js';
 import { createHash } from 'crypto';
 
+if (process.env.NODE_ENV === 'production') {
+  console.error('demo:session no está permitido en producción (NODE_ENV=production)');
+  process.exit(1);
+}
+
 const client = postgres(process.env.DATABASE_URL!);
 const db = drizzle(client, { schema });
 

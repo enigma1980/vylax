@@ -15,6 +15,11 @@ import {
   tokenPrefix,
 } from '../src/lib/crypto';
 
+if (process.env.NODE_ENV === 'production') {
+  console.error('db:seed no está permitido en producción (NODE_ENV=production)');
+  process.exit(1);
+}
+
 const client = postgres(process.env.DATABASE_URL!);
 const db = drizzle(client, { schema });
 

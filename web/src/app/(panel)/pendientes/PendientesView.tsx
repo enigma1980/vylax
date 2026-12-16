@@ -65,9 +65,10 @@ interface Props {
   orgToken:         TokenRow | null;
   clientsWithSites: ClientSimple[];
   isAdmin:          boolean;
+  agentServerUrl:   string;
 }
 
-export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isAdmin }: Props) {
+export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isAdmin, agentServerUrl }: Props) {
   const router = useRouter();
 
   // Token
@@ -156,6 +157,7 @@ export function PendientesView({ pendingDevices, orgToken, clientsWithSites, isA
                   tokenId={token.id}
                   tokenPrefix={token.tokenPrefix}
                   hasEncryptedToken={token.hasEncryptedToken}
+                  agentServerUrl={agentServerUrl}
                 />
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

@@ -73,6 +73,7 @@ export default async function PanelHome() {
           savedClientId={wizClient}
           savedTokenId={wizToken}
           savedPrefix={wizPrefix}
+          agentServerUrl={process.env.AGENT_SERVER_URL ?? (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000')}
         />
       )}
 

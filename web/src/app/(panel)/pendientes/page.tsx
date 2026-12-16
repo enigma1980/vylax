@@ -19,6 +19,7 @@ export default async function PendientesPage() {
       orgToken={orgToken}
       clientsWithSites={clientsWithSites}
       isAdmin={isAdmin}
+      agentServerUrl={process.env.AGENT_SERVER_URL ?? (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000')}
     />
   );
 }

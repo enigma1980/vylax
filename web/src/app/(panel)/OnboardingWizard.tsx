@@ -30,15 +30,16 @@ async function probeMsi(): Promise<boolean> {
 // ── Componente ────────────────────────────────────────────────────────────────
 
 interface WizardProps {
-  orgId:         string;
-  hasClients:    boolean;
-  savedStep?:    2 | 3;
+  orgId:          string;
+  hasClients:     boolean;
+  savedStep?:     2 | 3;
   savedClientId?: string;
   savedTokenId?:  string;
   savedPrefix?:   string;
+  agentServerUrl: string;
 }
 
-export function OnboardingWizard({ orgId, hasClients, savedStep, savedClientId, savedTokenId, savedPrefix }: WizardProps) {
+export function OnboardingWizard({ orgId, hasClients, savedStep, savedClientId, savedTokenId, savedPrefix, agentServerUrl }: WizardProps) {
   const router = useRouter();
 
   // Inicializar desde el estado guardado en servidor
@@ -149,7 +150,7 @@ export function OnboardingWizard({ orgId, hasClients, savedStep, savedClientId, 
       if (!d.token) return;
       const text = type === 'token'
         ? d.token
-        : `msiexec /i guaitiq-agent.msi TOKEN=${d.token} SERVER=${window.location.origin} /qn`;
+        : `msiexec /i guaitiq-agent.msi TOKEN=${d.token} SERVER=${agentServerUrl} /qn`;
       navigator.clipboard.writeText(text).catch(() => {});
       setCopied(type);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);

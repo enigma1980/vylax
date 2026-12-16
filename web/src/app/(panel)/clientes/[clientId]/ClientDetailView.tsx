@@ -17,11 +17,12 @@ const HW_COLOR: Record<string, string> = {
 };
 
 interface Props {
-  client:  ClientDetail;
-  devices: DeviceRow[];
-  sites:   SiteRow[];
-  tokens:  TokenRow[];
-  role:    string;
+  client:         ClientDetail;
+  devices:        DeviceRow[];
+  sites:          SiteRow[];
+  tokens:         TokenRow[];
+  role:           string;
+  agentServerUrl: string;
 }
 
 type TabType = 'equipos' | 'sedes' | 'tokens' | 'ajustes';
@@ -136,7 +137,7 @@ const CIRC = 302;
 // Componente principal
 // ---------------------------------------------------------------------------
 
-export function ClientDetailView({ client, devices, sites, tokens, role }: Props) {
+export function ClientDetailView({ client, devices, sites, tokens, role, agentServerUrl }: Props) {
   const router             = useRouter();
   const { setCrumbs }      = useBreadcrumb();
   const [tab,        setTab]        = useState<TabType>('equipos');
@@ -198,7 +199,7 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
               </p>
             </div>
           </div>
-          {role === 'admin' && <AddDeviceButton clientId={client.id} />}
+          {role === 'admin' && <AddDeviceButton clientId={client.id} agentServerUrl={agentServerUrl} />}
         </div>
 
         {/* Pestañas */}
@@ -336,6 +337,7 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
             clientId={client.id}
             role={role}
             onRefresh={() => router.refresh()}
+            agentServerUrl={agentServerUrl}
           />
         )}
 
@@ -369,7 +371,7 @@ export function ClientDetailView({ client, devices, sites, tokens, role }: Props
 // Botón "Añadir equipo" con modal
 // ---------------------------------------------------------------------------
 
-function AddDeviceButton({ clientId }: { clientId: string }) {
+function AddDeviceButton({ clientId, agentServerUrl }: { clientId: string; agentServerUrl: string }) {
   const [open,      setOpen]      = useState(false);
   const [loading,   setLoading]   = useState(false);
   const [tokenRow,  setTokenRow]  = useState<TokenRow | null>(null);
@@ -458,6 +460,7 @@ function AddDeviceButton({ clientId }: { clientId: string }) {
                     tokenId={tokenRow.id}
                     tokenPrefix={tokenRow.tokenPrefix}
                     hasEncryptedToken={tokenRow.hasEncryptedToken}
+                    agentServerUrl={agentServerUrl}
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -958,13 +961,14 @@ function SedesTab({
 // ---------------------------------------------------------------------------
 
 function TokensTab({
-  tokens, sites, clientId, role, onRefresh,
+  tokens, sites, clientId, role, onRefresh, agentServerUrl,
 }: {
-  tokens:    TokenRow[];
-  sites:     SiteRow[];
-  clientId:  string;
-  role:       string;
-  onRefresh: () => void;
+  tokens:         TokenRow[];
+  sites:          SiteRow[];
+  clientId:       string;
+  role:           string;
+  onRefresh:      () => void;
+  agentServerUrl: string;
 }) {
   const [modal,   setModal]   = useState<'create' | 'revoke' | 'rotate_confirm' | null>(null);
   const [current, setCurrent] = useState<TokenRow | null>(null);
@@ -1101,6 +1105,7 @@ function TokensTab({
                         tokenId={t.id}
                         tokenPrefix={t.tokenPrefix}
                         hasEncryptedToken={t.hasEncryptedToken}
+                        agentServerUrl={agentServerUrl}
                       />
                     </td>
                   </tr>

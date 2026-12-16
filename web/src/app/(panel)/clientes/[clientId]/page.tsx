@@ -28,6 +28,7 @@ export default async function ClientePage({
       sites={sites}
       tokens={tokens}
       role={session.role}
+      agentServerUrl={process.env.AGENT_SERVER_URL ?? (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000')}
     />
   );
 }
