@@ -47,9 +47,10 @@
     <!-- reinstalación con TOKEN o alta manual con 'enroll').                 -->
     <Property Id="TOKEN"  Hidden="yes" />
 
-    <!-- SERVER: valor por defecto para pruebas locales.                     -->
-    <!-- Sobrescribible con SERVER=... en la línea de comando.               -->
-    <Property Id="SERVER" Value="http://192.168.1.51:3000" />
+    <!-- SERVER: valor por defecto del servidor al que se conecta el agente.  -->
+    <!-- Sobrescribible en instalación con SERVER=... en la línea de comando. -->
+    <!-- En compilación: .\build.ps1 -Server http://localhost:3000            -->
+    <Property Id="SERVER" Value="$(var.ServerDefault)" />
 
     <!-- Propiedad para CA_CheckToken: comando que verifica el token.        -->
     <!-- Hidden impide que el TOKEN aparezca en los logs de msiexec /l*v.   -->

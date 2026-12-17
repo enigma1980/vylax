@@ -80,6 +80,39 @@ El script hace: copia de seguridad previa, `git reset --hard origin/main`,
 `npm ci --include=dev`, `npm run db:migrate-direct`, `npm run build`,
 reinicio de `guaitiq-web.service`.
 
+## Instalador MSI del agente
+
+> **Pendiente de hacer antes de la apertura.**
+
+El MSI está en `.gitignore` y no viaja en el repo. `git reset --hard` en cada despliegue
+borra `web/public/agent/guaitiq-agent.msi`, por lo que el panel no podría servirlo.
+
+### Solución adoptada
+
+1. **Directorio persistente en el servidor** (fuera del repo, se crea una sola vez):
+   ```bash
+   sudo mkdir -p /var/guaitiq/static/agent
+   sudo chown guaitiq:guaitiq /var/guaitiq/static/agent
+   ```
+
+2. **Subir el MSI** desde el equipo de desarrollo tras cada build
+   (`installer\build.ps1` genera `installer\bin\guaitiq-agent.msi`):
+   ```powershell
+   scp installer\bin\guaitiq-agent.msi usuario@servidor:/var/guaitiq/static/agent/guaitiq-agent.msi
+   ```
+
+3. **Integrar en `guaitiq-deploy`**: añadir, después de `git reset --hard` y antes de
+   `npm run build`, la línea que restaura el MSI al public del panel:
+   ```bash
+   cp /var/guaitiq/static/agent/guaitiq-agent.msi \
+      /srv/guaitiq/web/public/agent/guaitiq-agent.msi
+   ```
+   (ajustar la ruta del repo si es distinta).  
+   De este modo el MSI sobrevive a cada despliegue sin modificar nginx.
+
+4. **Primera subida**: hacerla antes del primer despliegue con la URL de producción,
+   compilando con `.\installer\build.ps1` (SERVER por defecto = `https://api.guaitiq.com`).
+
 ## nginx
 
 La configuración está en el servidor:

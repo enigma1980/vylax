@@ -3,11 +3,20 @@
 .SYNOPSIS
     Compila el agente Guaitiq y genera el instalador MSI.
 
+.PARAMETER Server
+    URL del servidor que se incrusta como valor por defecto en el MSI.
+    Puede sobreescribirse en instalación con: msiexec /i ... SERVER=<url>
+    Por defecto: https://api.guaitiq.com
+    Para desarrollo local: .\build.ps1 -Server http://192.168.1.51:3000
+
 .NOTES
     WiX versión fijada: 5.0.2 (MS-RL, sin OSMF).
     NO subir a WiX v6 o superior sin pagar la Open Source Maintenance Fee.
     Ver README.md para instrucciones de entorno.
 #>
+param(
+    [string]$Server = "https://api.guaitiq.com"
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -91,12 +100,13 @@ Write-Host "Generando MSI..."
 Set-Location $PSScriptRoot
 $wxsFile = Join-Path $PSScriptRoot "guaitiq-agent.wxs"
 
-# Pasar ruta del ejecutable y del icono como variables WiX
+# Pasar ruta del ejecutable, icono y servidor por defecto como variables WiX
 $wixArgs = @(
     "build", $wxsFile,
     "-arch", "x64",
     "-out", $msiOut,
-    "-d", "AgentExe=$agentExe"
+    "-d", "AgentExe=$agentExe",
+    "-d", "ServerDefault=$Server"
 )
 if (Test-Path $agentIco) { $wixArgs += @("-d", "AgentIco=$agentIco") }
 
