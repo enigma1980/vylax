@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useBreadcrumb } from '@/lib/breadcrumb';
 
 const SECTION_LABELS: Record<string, string> = {
@@ -18,9 +18,9 @@ interface Props { orgs: OrgItem[]; currentOrgId: string }
 export function HeaderBreadcrumb({ orgs, currentOrgId }: Props) {
   const { crumbs } = useBreadcrumb();
   const pathname   = usePathname();
-  const router     = useRouter();
-  const [open,      setOpen]      = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [open,        setOpen]        = useState(false);
+  const [switching,   setSwitching]   = useState(false);
+  const [switchError, setSwitchError] = useState('');
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const orgName  = orgs.find(o => o.id === currentOrgId)?.name ?? '…';
@@ -37,16 +37,23 @@ export function HeaderBreadcrumb({ orgs, currentOrgId }: Props) {
   async function switchOrg(orgId: string) {
     if (orgId === currentOrgId) { setOpen(false); return; }
     setSwitching(true);
+    setSwitchError('');
     try {
-      await fetch('/api/auth/org/select', {
+      const res = await fetch('/api/auth/org/select', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ orgId }),
       });
-      router.push('/');
-    } finally {
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        setSwitchError(data.error ?? 'Error al cambiar de organización');
+        setSwitching(false);
+        return;
+      }
+      window.location.assign('/');
+    } catch {
+      setSwitchError('Error de red');
       setSwitching(false);
-      setOpen(false);
     }
   }
 
@@ -101,6 +108,11 @@ export function HeaderBreadcrumb({ orgs, currentOrgId }: Props) {
               )}
             </button>
           ))}
+          {switchError && (
+            <p style={{ padding: '6px 12px', fontSize: '12px', color: 'var(--red)', margin: 0 }}>
+              {switchError}
+            </p>
+          )}
         </div>
       )}
     </div>

@@ -31,7 +31,7 @@ export async function createPartialSession(
 
 export async function createFullSession(
   userId: string,
-  orgId: string,
+  orgId: string | null,
   ip: string | null,
   userAgent: string | null,
 ): Promise<{ token: string; expiresAt: Date }> {
@@ -48,8 +48,11 @@ export async function findSession(token: string) {
   return db.query.sessions.findFirst({ where: eq(sessions.tokenHash, tokenHash) });
 }
 
-export async function upgradeToFull(sessionId: string, orgId: string | null): Promise<void> {
-  await db.update(sessions).set({ mfaVerifiedAt: new Date(), orgId }).where(eq(sessions.id, sessionId));
+export async function upgradeToFull(sessionId: string, orgId: string | null): Promise<Date> {
+  const now       = new Date();
+  const expiresAt = new Date(now.getTime() + FULL_EXPIRY_MS);
+  await db.update(sessions).set({ mfaVerifiedAt: now, orgId, expiresAt }).where(eq(sessions.id, sessionId));
+  return expiresAt;
 }
 
 export async function setSessionOrg(sessionId: string, orgId: string): Promise<void> {

@@ -22,7 +22,7 @@ export default async function PanelLayout({ children }: { children: React.ReactN
       .select({ id: organizations.id, name: organizations.name })
       .from(userOrganizations)
       .innerJoin(organizations, eq(userOrganizations.orgId, organizations.id))
-      .where(eq(userOrganizations.userId, session.userId)),
+      .where(and(eq(userOrganizations.userId, session.userId), eq(userOrganizations.active, true))),
   ]);
 
   const pendingCount = Number(pendingResult[0]?.n ?? 0);

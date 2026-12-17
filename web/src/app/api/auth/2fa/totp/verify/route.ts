@@ -44,8 +44,8 @@ export async function POST(req: NextRequest) {
 
   // Completar sesión
   const orgs = await db.query.userOrganizations.findMany({ where: eq(userOrganizations.userId, user.id) });
-  const orgId = orgs.length === 1 ? orgs[0].orgId : null;
-  await upgradeToFull(session.id, orgId);
+  const orgId     = orgs.length === 1 ? orgs[0].orgId : null;
+  const expiresAt = await upgradeToFull(session.id, orgId);
 
   await db.insert(auditLog).values({
     userId: user.id, orgId: orgId ?? undefined, event: '2fa_ok',
@@ -57,9 +57,12 @@ export async function POST(req: NextRequest) {
   const secure = process.env.NODE_ENV === 'production';
   const res = NextResponse.json({ next: orgId ? '/' : '/login/organizacion', recoveryCodes: codes });
 
+  // Reenviar la cookie con la caducidad de sesión completa (8 h)
+  (await cookies()).set(SESSION_COOKIE, sessionCookie, { httpOnly: true, secure, sameSite: 'strict', expires: expiresAt, path: '/' });
+
   if (rememberDevice) {
-    const { token: devToken, expiresAt } = await createTrustedDevice(user.id, req.headers.get('user-agent'));
-    (await cookies()).set(TRUSTED_DEVICE_COOKIE, devToken, { httpOnly: true, secure, sameSite: 'strict', expires: expiresAt, path: '/' });
+    const { token: devToken, expiresAt: devExpiry } = await createTrustedDevice(user.id, req.headers.get('user-agent'));
+    (await cookies()).set(TRUSTED_DEVICE_COOKIE, devToken, { httpOnly: true, secure, sameSite: 'strict', expires: devExpiry, path: '/' });
   }
 
   return res;

@@ -1,6 +1,5 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { AuthAside } from '../../AuthAside';
 
 interface Org { id: string; name: string; role: string }
@@ -8,19 +7,21 @@ interface Org { id: string; name: string; role: string }
 export function OrgSelect({ orgs, isPlatformAdmin = false }: { orgs: Org[]; isPlatformAdmin?: boolean }) {
   const [error,   setError]   = useState('');
   const [loading, setLoading] = useState<string | null>(null);
-  const router = useRouter();
 
   async function select(orgId: string) {
     setLoading(orgId); setError('');
     try {
-      const res  = await fetch('/api/auth/org/select', {
+      const res = await fetch('/api/auth/org/select', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orgId }),
       });
-      const data = await res.json() as { error?: string };
-      if (!res.ok) { setError(data.error ?? 'Error al seleccionar la organización.'); return; }
-      router.push('/');
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        setError(data.error ?? 'Error al seleccionar la organización.');
+        return;
+      }
+      window.location.assign('/');
     } catch { setError('Error de red.'); }
     finally { setLoading(null); }
   }

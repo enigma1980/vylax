@@ -7,7 +7,7 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import { hash as argon2Hash } from '@node-rs/argon2';
 import { TOTP, Secret } from 'otpauth';
@@ -41,17 +41,24 @@ function parseCookie(res: Response, name: string): string | null {
   return match ? match.trim().slice(name.length + 1) : null;
 }
 
+function parseCookieExpires(res: Response): Date | null {
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  const match = setCookie.match(/Expires=([^;]+)/i);
+  return match ? new Date(match[1].trim()) : null;
+}
+
 // ---------------------------------------------------------------------------
 // Fixture
 // ---------------------------------------------------------------------------
-const TEST_EMAIL_LOCK    = 'test_lockout@test.vylax';
-const TEST_EMAIL_TOTP    = 'test_totp@test.vylax';
-const TEST_EMAIL_RECOV   = 'test_recovery@test.vylax';
-const TEST_EMAIL_EXPIRY  = 'test_expiry@test.vylax';
-const TEST_EMAIL_ISO     = 'test_isolation@test.vylax';
-const TEST_EMAIL_ADMIN   = 'test_admin@test.vylax';     // admin → no puede usar email 2FA
-const TEST_EMAIL_TECH    = 'test_tech_email@test.vylax'; // technician con twoFaMethod configurado
-const TEST_PASSWORD      = 'TestPassword2026!!';
+const TEST_EMAIL_LOCK         = 'test_lockout@test.vylax';
+const TEST_EMAIL_TOTP         = 'test_totp@test.vylax';
+const TEST_EMAIL_RECOV        = 'test_recovery@test.vylax';
+const TEST_EMAIL_EXPIRY       = 'test_expiry@test.vylax';
+const TEST_EMAIL_ISO          = 'test_isolation@test.vylax';
+const TEST_EMAIL_ADMIN        = 'test_admin@test.vylax';        // admin → no puede usar email 2FA
+const TEST_EMAIL_TECH         = 'test_tech_email@test.vylax';   // technician con twoFaMethod configurado
+const TEST_EMAIL_INACTIVE_ORG = 'test_inactive_org@test.vylax'; // membresía inactiva en org2
+const TEST_PASSWORD           = 'TestPassword2026!!';
 
 let orgId: string;
 let orgId2: string;
@@ -90,6 +97,18 @@ before(async () => {
   await ensureUser(TEST_EMAIL_EXPIRY);
   await ensureUser(TEST_EMAIL_ISO);  // solo en orgId (no en orgId2)
 
+  // Usuario con membresía activa en orgId y membresía INACTIVA en orgId2
+  await ensureUser(TEST_EMAIL_INACTIVE_ORG);
+  const uInactive = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_INACTIVE_ORG) });
+  if (uInactive) {
+    const rows = await db.select({ orgId: schema.userOrganizations.orgId })
+      .from(schema.userOrganizations)
+      .where(and(eq(schema.userOrganizations.userId, uInactive.id), eq(schema.userOrganizations.orgId, orgId2)));
+    if (rows.length === 0) {
+      await db.insert(schema.userOrganizations).values({ userId: uInactive.id, orgId: orgId2, role: 'technician', active: false });
+    }
+  }
+
   // Usuario administrador (solo TOTP)
   const existingAdmin = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_ADMIN) });
   if (existingAdmin) {
@@ -113,7 +132,7 @@ before(async () => {
 
 after(async () => {
   if (skip || !client) return;
-  for (const email of [TEST_EMAIL_LOCK, TEST_EMAIL_TOTP, TEST_EMAIL_RECOV, TEST_EMAIL_EXPIRY, TEST_EMAIL_ISO, TEST_EMAIL_ADMIN, TEST_EMAIL_TECH]) {
+  for (const email of [TEST_EMAIL_LOCK, TEST_EMAIL_TOTP, TEST_EMAIL_RECOV, TEST_EMAIL_EXPIRY, TEST_EMAIL_ISO, TEST_EMAIL_ADMIN, TEST_EMAIL_TECH, TEST_EMAIL_INACTIVE_ORG]) {
     const u = await db.query.users.findFirst({ where: eq(schema.users.email, email) });
     if (u) {
       await db.delete(schema.sessions).where(eq(schema.sessions.userId, u.id));
@@ -433,6 +452,29 @@ describe('Aislamiento de organizaciones', { skip }, () => {
 
     await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
   });
+
+  test('org/select rechaza membresía inactiva (active = false) → 403', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_INACTIVE_ORG) });
+    assert.ok(user, 'usuario de prueba existe');
+
+    const tokenRaw  = 'inactive_org_test_token_32bytes!';
+    const tokenHash = createHash('sha256').update(tokenRaw).digest('hex');
+    const now       = new Date();
+    await db.insert(schema.sessions).values({
+      tokenHash,
+      userId:        user.id,
+      orgId,                     // sesión activa en orgId (membresía activa)
+      mfaVerifiedAt: now,
+      lastActiveAt:  now,
+      expiresAt:     new Date(now.getTime() + 8 * 60 * 60 * 1000),
+    });
+
+    // Intentar cambiar a orgId2 donde active = false
+    const res = await post('/api/auth/org/select', { orgId: orgId2 }, `session_token=${tokenRaw}`);
+    assert.equal(res.status, 403, 'org/select rechaza membresía inactiva');
+
+    await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -566,6 +608,50 @@ describe('Redirecciones y org asignada', { skip }, () => {
     assert.equal(body.next, '/', 'next debe ser "/" y no "/panel" ni "/login/organizacion"');
   });
 
+  test('tras 2fa/verify la cookie y expiresAt en BD tienen caducidad de sesión completa (~8 h)', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    assert.ok(user?.totpSecretEncrypted, 'usuario tiene TOTP configurado');
+    await db.update(schema.users)
+      .set({ emailCodeAttempts: 0, totpLastStep: null })
+      .where(eq(schema.users.id, user.id));
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, user.id));
+
+    const resLogin = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD });
+    assert.equal(resLogin.status, 200);
+    const rawCookie = parseCookie(resLogin, 'session_token')!;
+
+    // Cookie del login parcial debe caducar en <15 min
+    const loginExpiry = parseCookieExpires(resLogin);
+    if (loginExpiry) {
+      const loginMs = loginExpiry.getTime() - Date.now();
+      assert.ok(loginMs < 15 * 60 * 1000, `cookie parcial caduca en <15 min (fue: ${Math.round(loginMs / 60000)} min)`);
+    }
+
+    const { decryptTotpSecret } = await import('../src/lib/auth/totp.js');
+    const fresh  = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    const base32 = decryptTotpSecret(fresh!.totpSecretEncrypted!);
+    const totp   = new TOTP({ issuer: 'Guaitiq', label: '', algorithm: 'SHA1', digits: 6, period: 30, secret: Secret.fromBase32(base32) });
+
+    const before2fa = Date.now();
+    const resVerify = await post('/api/auth/2fa/verify', { code: totp.generate() }, `session_token=${rawCookie}`);
+    assert.equal(resVerify.status, 200, '2fa/verify OK');
+
+    // Set-Cookie de verify debe llevar Expires ~8 h
+    const verifyExpiry = parseCookieExpires(resVerify);
+    assert.ok(verifyExpiry, 'Set-Cookie incluye Expires en la respuesta de 2fa/verify');
+    const cookieMs = verifyExpiry!.getTime() - before2fa;
+    assert.ok(cookieMs > 7 * 60 * 60 * 1000, `cookie expira en ~8h (fue: ${Math.round(cookieMs / 60000)} min)`);
+    assert.ok(cookieMs < 9 * 60 * 60 * 1000, 'cookie no excede 9h');
+
+    // expiresAt en BD también ~8h
+    const tokenHash = createHash('sha256').update(rawCookie).digest('hex');
+    const session   = await db.query.sessions.findFirst({ where: eq(schema.sessions.tokenHash, tokenHash) });
+    assert.ok(session, 'sesión existe en BD');
+    const dbMs = session!.expiresAt.getTime() - before2fa;
+    assert.ok(dbMs > 7 * 60 * 60 * 1000, `expiresAt en BD ~8h (fue: ${Math.round(dbMs / 60000)} min)`);
+    assert.ok(dbMs < 9 * 60 * 60 * 1000, 'expiresAt en BD no excede 9h');
+  });
+
   test('sesión queda con orgId tras 2FA con una sola org (salta /login/organizacion, regresión bug 2)', async () => {
     // TEST_EMAIL_TOTP pertenece a una sola org; tras el 2FA la sesión debe tener orgId asignado
     const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
@@ -591,5 +677,118 @@ describe('Redirecciones y org asignada', { skip }, () => {
     const tokenHash = createHash('sha256').update(rawCookie).digest('hex');
     const session   = await db.query.sessions.findFirst({ where: eq(schema.sessions.tokenHash, tokenHash) });
     assert.ok(session?.orgId, 'la sesión tiene orgId: no es necesario pasar por /login/organizacion');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 9. Dispositivo de confianza – multi-org
+// ---------------------------------------------------------------------------
+describe('Dispositivo de confianza – multi-org', { skip }, () => {
+  test('login con trusted device + multi-org: sesión completa 8h y org/select acepta', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_ISO) });
+    assert.ok(user);
+
+    // ISO normalmente solo tiene orgId; añadir orgId2 para simular multi-org
+    const existing2 = await db.select({ orgId: schema.userOrganizations.orgId })
+      .from(schema.userOrganizations)
+      .where(and(eq(schema.userOrganizations.userId, user.id), eq(schema.userOrganizations.orgId, orgId2)));
+    if (existing2.length === 0) {
+      await db.insert(schema.userOrganizations).values({ userId: user.id, orgId: orgId2, role: 'technician' });
+    }
+
+    // Insertar trusted device
+    const devTokenRaw  = 'trusted_dev_test_32bytes_token_x';
+    const devTokenHash = createHash('sha256').update(devTokenRaw).digest('hex');
+    await db.delete(schema.trustedDevices).where(eq(schema.trustedDevices.tokenHash, devTokenHash));
+    await db.insert(schema.trustedDevices).values({
+      tokenHash: devTokenHash,
+      userId:    user.id,
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      userAgent: null,
+    });
+
+    const before = Date.now();
+    const resLogin = await post(
+      '/api/auth/login',
+      { email: TEST_EMAIL_ISO, password: TEST_PASSWORD },
+      `trusted_device=${devTokenRaw}`,
+    );
+    assert.equal(resLogin.status, 200, 'login con trusted device OK');
+    const body = await resLogin.json() as { next: string };
+    assert.equal(body.next, '/login/organizacion', 'multi-org: redirige a elegir organización');
+
+    // Cookie de sesión debe tener caducidad ~8h (no 10 min)
+    const rawCookie = parseCookie(resLogin, 'session_token');
+    assert.ok(rawCookie, 'cookie de sesión recibida');
+    const loginExpiry = parseCookieExpires(resLogin);
+    assert.ok(loginExpiry, 'Set-Cookie incluye Expires en la respuesta de login');
+    const cookieMs = loginExpiry!.getTime() - before;
+    assert.ok(cookieMs > 7 * 60 * 60 * 1000, `cookie tiene caducidad ~8h (fue: ${Math.round(cookieMs / 60000)} min)`);
+
+    // org/select debe aceptar (mfaVerifiedAt = now gracias a createFullSession)
+    const resSelect = await post('/api/auth/org/select', { orgId }, `session_token=${rawCookie}`);
+    assert.equal(resSelect.status, 200, 'org/select acepta sesión completa con orgId null');
+
+    // expiresAt en BD no debe cambiar al elegir org (setSessionOrg no lo altera)
+    const tokenHash = createHash('sha256').update(rawCookie).digest('hex');
+    const session   = await db.query.sessions.findFirst({ where: eq(schema.sessions.tokenHash, tokenHash) });
+    assert.ok(session, 'sesión existe en BD');
+    assert.equal(session!.orgId, orgId, 'sesión tiene el orgId seleccionado');
+    const dbMs = session!.expiresAt.getTime() - before;
+    assert.ok(dbMs > 7 * 60 * 60 * 1000, `expiresAt en BD ~8h tras org/select (fue: ${Math.round(dbMs / 60000)} min)`);
+
+    // Limpiar
+    await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
+    await db.delete(schema.trustedDevices).where(eq(schema.trustedDevices.tokenHash, devTokenHash));
+    await db.delete(schema.userOrganizations).where(
+      and(eq(schema.userOrganizations.userId, user.id), eq(schema.userOrganizations.orgId, orgId2)),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 10. Sesión completa sin org asignada — no da acceso al panel
+// ---------------------------------------------------------------------------
+describe('Sesión completa sin org asignada (orgId = null)', { skip }, () => {
+  async function fullSessionNoOrg(userId: string): Promise<{ tokenRaw: string; tokenHash: string }> {
+    const tokenRaw  = 'no_org_panel_test_token_32bytes!';
+    const tokenHash = createHash('sha256').update(tokenRaw).digest('hex');
+    await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
+    const now = new Date();
+    await db.insert(schema.sessions).values({
+      tokenHash,
+      userId,
+      orgId:         null,
+      mfaVerifiedAt: now,
+      lastActiveAt:  now,
+      expiresAt:     new Date(now.getTime() + 8 * 60 * 60 * 1000),
+    });
+    return { tokenRaw, tokenHash };
+  }
+
+  test('getSession → 401 en /api/ajustes/usuarios con sesión sin org', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_ISO) });
+    assert.ok(user);
+    const { tokenRaw, tokenHash } = await fullSessionNoOrg(user.id);
+
+    const res = await fetch(`${BASE_URL}/api/ajustes/usuarios`, {
+      headers: { cookie: `session_token=${tokenRaw}` },
+    });
+    assert.equal(res.status, 401, 'getSession lanza no_org → 401');
+
+    await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
+  });
+
+  test('requireOrgAdmin → 401 en /api/invitaciones con sesión sin org', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_ISO) });
+    assert.ok(user);
+    const { tokenRaw, tokenHash } = await fullSessionNoOrg(user.id);
+
+    const res = await fetch(`${BASE_URL}/api/invitaciones?orgId=${orgId}`, {
+      headers: { cookie: `session_token=${tokenRaw}` },
+    });
+    assert.equal(res.status, 401, 'requireOrgAdmin lanza no_org → 401');
+
+    await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
   });
 });

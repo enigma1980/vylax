@@ -71,7 +71,16 @@ export async function getSession(context: 'page' | 'route' = 'page'): Promise<Se
     ),
   });
   if (!membership) {
-    if (context === 'page') redirect('/login');
+    if (context === 'page') {
+      // Si el usuario tiene al menos otra organización activa, puede elegir una nueva sin reautenticarse
+      const anyOrg = await db.query.userOrganizations.findFirst({
+        where: and(
+          eq(userOrganizations.userId, session.userId),
+          eq(userOrganizations.active, true),
+        ),
+      });
+      redirect(anyOrg ? '/login/organizacion' : '/login');
+    }
     throw new UnauthenticatedError('forbidden');
   }
 
@@ -125,8 +134,9 @@ export interface PlatformSessionData {
 // ---------------------------------------------------------------------------
 export async function requireOrgAdmin(orgId: string): Promise<{ userId: string }> {
   const session = await resolveRawSession();
-  if (!session) throw new UnauthenticatedError('no_session');
+  if (!session)              throw new UnauthenticatedError('no_session');
   if (!session.mfaVerifiedAt) throw new UnauthenticatedError('partial_session');
+  if (!session.orgId)         throw new UnauthenticatedError('no_org');
 
   const user = await db.query.users.findFirst({
     columns: { isPlatformAdmin: true },

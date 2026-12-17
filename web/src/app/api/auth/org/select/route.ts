@@ -17,9 +17,13 @@ export async function POST(req: NextRequest) {
   const session = await db.query.sessions.findFirst({ where: eq(sessions.tokenHash, hashToken(token)) });
   if (!session || !session.mfaVerifiedAt) return NextResponse.json({ error: 'Sesión inválida' }, { status: 401 });
 
-  // Verificar pertenencia
+  // Verificar pertenencia activa (igual que getSession)
   const membership = await db.query.userOrganizations.findFirst({
-    where: and(eq(userOrganizations.userId, session.userId), eq(userOrganizations.orgId, orgId)),
+    where: and(
+      eq(userOrganizations.userId, session.userId),
+      eq(userOrganizations.orgId, orgId),
+      eq(userOrganizations.active, true),
+    ),
   });
   if (!membership) return NextResponse.json({ error: 'Sin acceso a esa organización' }, { status: 403 });
 

@@ -1,6 +1,6 @@
 import { db } from '@/db';
 import { userOrganizations, organizations, users } from '@/db/schema';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { getPostMfaSession } from '@/lib/dal';
 import { OrgSelect } from './OrgSelect';
 
@@ -9,7 +9,10 @@ export default async function OrganizacionPage() {
 
   const [memberships, user] = await Promise.all([
     db.query.userOrganizations.findMany({
-      where: eq(userOrganizations.userId, session.userId),
+      where: and(
+        eq(userOrganizations.userId, session.userId),
+        eq(userOrganizations.active, true),
+      ),
     }),
     db.query.users.findFirst({
       columns: { isPlatformAdmin: true },

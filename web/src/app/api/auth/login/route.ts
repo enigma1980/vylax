@@ -90,9 +90,9 @@ export async function POST(req: NextRequest) {
     const orgId = orgs.length === 1 ? orgs[0].orgId : null;
     if (!orgId && orgs.length === 0) return NextResponse.json({ error: 'Sin organización asignada.' }, { status: 403 });
 
-    const { token, expiresAt } = orgId
-      ? await createFullSession(user.id, orgId, ip, userAgent)
-      : await createPartialSession(user.id, ip, userAgent); // >1 org: parcial para seleccionar
+    // Para multi-org también se crea sesión completa (mfaVerifiedAt fijado, 8h) con orgId = null.
+    // La sesión queda completa para que org/select la acepte; el usuario elige org a continuación.
+    const { token, expiresAt } = await createFullSession(user.id, orgId, ip, userAgent);
 
     const res  = NextResponse.json({ next: orgId ? '/' : '/login/organizacion' });
     const opts = cookieOpts(expiresAt, secure);
