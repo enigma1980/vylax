@@ -1,9 +1,11 @@
 import {
   pgTable,
+  pgEnum,
   uuid,
   text,
   boolean,
   integer,
+  smallint,
   real,
   jsonb,
   timestamp,
@@ -497,6 +499,104 @@ export const batteryDailyReadings = pgTable(
     index('bdr_device_date_idx').on(t.deviceId, t.collectedDate),
     index('bdr_org_idx').on(t.organizationId),
   ],
+);
+
+// ---------------------------------------------------------------------------
+// Alertas – paso 6
+// ---------------------------------------------------------------------------
+export const alertTypeEnum = pgEnum('alert_type', [
+  'no_report', 'volume', 'disk_bad', 'antivirus', 'update', 'os_eol',
+  'service_stopped', 'cpu_sustained', 'ram_sustained', 'reboot_pending', 'battery_bad',
+]);
+
+export const alertStatusEnum = pgEnum('alert_status', ['open', 'annotated', 'resolved']);
+
+export const alertNotificationKindEnum = pgEnum('alert_notification_kind', [
+  'opened', 'escalated', 'resolved', 'annotated', 'digest', 'test',
+]);
+
+export const alerts = pgTable(
+  'alerts',
+  {
+    id:         uuid('id').primaryKey().defaultRandom(),
+    orgId:      uuid('org_id').notNull().references(() => organizations.id),
+    deviceId:   uuid('device_id').notNull().references(() => devices.id),
+    type:       alertTypeEnum('type').notNull(),
+    subject:    text('subject').notNull().default(''),
+    severity:   text('severity').notNull(),
+    status:     alertStatusEnum('status').notNull().default('open'),
+    openedAt:   tstz('opened_at').notNull().defaultNow(),
+    resolvedAt: tstz('resolved_at'),
+    metadata:   jsonb('metadata'),
+  },
+  (t) => [
+    // El índice único parcial se declara en la migración SQL (Drizzle no lo soporta nativamente).
+    // Aquí añadimos solo los índices de búsqueda.
+    index('alerts_org_status_idx').on(t.orgId, t.status),
+    index('alerts_device_idx').on(t.deviceId),
+  ],
+);
+
+export const alertSeverityLog = pgTable('alert_severity_log', {
+  id:          uuid('id').primaryKey().defaultRandom(),
+  alertId:     uuid('alert_id').notNull().references(() => alerts.id, { onDelete: 'cascade' }),
+  oldSeverity: text('old_severity').notNull(),
+  newSeverity: text('new_severity').notNull(),
+  changedAt:   tstz('changed_at').notNull().defaultNow(),
+});
+
+export const alertAnnotations = pgTable('alert_annotations', {
+  id:        uuid('id').primaryKey().defaultRandom(),
+  alertId:   uuid('alert_id').notNull().references(() => alerts.id, { onDelete: 'cascade' }),
+  userId:    uuid('user_id').notNull().references(() => users.id),
+  note:      text('note'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+});
+
+export const alertNotifications = pgTable(
+  'alert_notifications',
+  {
+    id:            uuid('id').primaryKey().defaultRandom(),
+    alertId:       uuid('alert_id').references(() => alerts.id, { onDelete: 'set null' }),
+    orgId:         uuid('org_id').notNull().references(() => organizations.id),
+    kind:          alertNotificationKindEnum('kind').notNull(),
+    channel:       text('channel').notNull(),
+    status:        text('status').notNull().default('pending'),
+    attempts:      smallint('attempts').notNull().default(0),
+    nextAttemptAt: tstz('next_attempt_at').notNull().defaultNow(),
+    payload:       jsonb('payload'),
+    error:         text('error'),
+    createdAt:     tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('alert_notifications_pending_idx').on(t.nextAttemptAt)],
+);
+
+export const orgAlertConfig = pgTable('org_alert_config', {
+  orgId:                  uuid('org_id').primaryKey().references(() => organizations.id),
+  emailRecipients:        text('email_recipients').array().notNull().default([]),
+  digestHour:             smallint('digest_hour').notNull().default(8),
+  digestTz:               text('digest_tz').notNull().default('Europe/Madrid'),
+  lastDigestSentDate:     date('last_digest_sent_date'),
+  alertsInitializedAt:    tstz('alerts_initialized_at'),
+  webhookUrl:             text('webhook_url'),
+  webhookSecretEncrypted: text('webhook_secret_encrypted'),
+  updatedAt:              tstz('updated_at').notNull().defaultNow(),
+});
+
+export const maintenanceWindows = pgTable(
+  'maintenance_windows',
+  {
+    id:                uuid('id').primaryKey().defaultRandom(),
+    deviceId:          uuid('device_id').notNull().references(() => devices.id),
+    orgId:             uuid('org_id').notNull().references(() => organizations.id),
+    startsAt:          tstz('starts_at').notNull(),
+    endsAt:            tstz('ends_at').notNull(),
+    reason:            text('reason'),
+    createdByUserId:   uuid('created_by_user_id').notNull().references(() => users.id),
+    createdAt:         tstz('created_at').notNull().defaultNow(),
+    endedEarlyAt:      tstz('ended_early_at'),
+  },
+  (t) => [index('maintenance_windows_device_idx').on(t.deviceId, t.startsAt, t.endsAt)],
 );
 
 // ---------------------------------------------------------------------------

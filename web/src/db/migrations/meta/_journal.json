@@ -99,6 +99,13 @@
       "when": 1797552000000,
       "tag": "0013_paso9b_onboarding_server",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797589163954,
+      "tag": "0014_paso6_alertas",
+      "breakpoints": true
     }
   ]
 }

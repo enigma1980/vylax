@@ -8,8 +8,10 @@ interface JournalEntry { idx: number; when: number; tag: string; }
 const journalPath = join(import.meta.dirname, '../src/db/migrations/meta/_journal.json');
 const { entries } = JSON.parse(readFileSync(journalPath, 'utf-8')) as { entries: JournalEntry[] };
 
-// 7 días de margen para fechas ligeramente adelantadas (dev multi-día normal)
-const MAX_AHEAD_MS = 7 * 24 * 60 * 60 * 1000;
+// 1 hora de margen: evita el antipatrón de crear migraciones con fechas futuras
+// (Drizzle compara created_at con el when del journal; un when futuro se aplicaría
+// de nuevo si se crea otra migración antes de que llegue esa fecha).
+const MAX_AHEAD_MS = 60 * 60 * 1000;
 
 test('journal: when es estrictamente creciente', () => {
   for (let i = 1; i < entries.length; i++) {
@@ -28,12 +30,12 @@ test('journal: idx es consecutivo desde 0', () => {
   }
 });
 
-test('journal: ninguna migración excede 7 días en el futuro', () => {
+test('journal: ninguna migración excede 1 hora en el futuro', () => {
   const now = Date.now();
   for (const e of entries) {
     assert.ok(
       e.when <= now + MAX_AHEAD_MS,
-      `${e.tag}: fecha ${new Date(e.when).toISOString()} supera now+7d (${new Date(now + MAX_AHEAD_MS).toISOString()})`,
+      `${e.tag}: fecha ${new Date(e.when).toISOString()} supera now+1h (${new Date(now + MAX_AHEAD_MS).toISOString()})`,
     );
   }
 });

@@ -26,6 +26,7 @@ Variables pendientes de añadir:
 
 ```
 AGENT_SERVER_URL=https://api.guaitiq.com
+INTERNAL_SECRET=<64 hex chars>
 # SMTP_HOST=...
 # SMTP_PORT=587
 # SMTP_USER=...
@@ -121,3 +122,14 @@ La configuración está en el servidor:
 
 **Pendiente**: añadir un límite de peticiones para `/activar` y `/api/activar`,
 similar al del login en `guaitiq-limits.conf`.
+
+**Paso 6 – rutas internas**: añadir en el bloque `server` de guaitiq.com (panel) la siguiente
+directiva para que `/api/internal/` no sea accesible desde el exterior:
+
+```nginx
+location /api/internal/ {
+    deny all;
+}
+```
+
+Los timers de systemd llaman directamente a `http://127.0.0.1:3000/api/internal/…` (sin pasar por nginx).
