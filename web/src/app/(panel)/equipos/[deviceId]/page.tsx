@@ -12,6 +12,9 @@ import { batteryVerdict, BATTERY_HEALTH_CHANGE, BATTERY_HEALTH_WATCH } from '@/l
 import { BreadcrumbSetter }                          from './BreadcrumbSetter';
 import { PeriodSelect }                              from './PeriodSelect';
 import { DeviceActions }                             from './DeviceActions';
+import { db }                                        from '@/db';
+import { maintenanceWindows }                        from '@/db/schema';
+import { and, eq, lte, gte, isNull }                 from 'drizzle-orm';
 
 // ─── Colores y etiquetas ────────────────────────────────────────────────────
 
@@ -509,11 +512,21 @@ export default async function EquipoPage({
 
   const isAdmin = session.role === 'admin';
 
-  const [device, metricsCpu, metricsMem, clientsWithSites] = await Promise.all([
+  const now = new Date();
+  const [device, metricsCpu, metricsMem, clientsWithSites, activeMaintRow] = await Promise.all([
     getDevice(session.orgId, deviceId),
     getDeviceMetrics(session.orgId, deviceId, cpuPeriod),
     getDeviceMetrics(session.orgId, deviceId, memPeriod),
     isAdmin ? getClientsWithSites(session.orgId) : Promise.resolve([]),
+    isAdmin ? db.query.maintenanceWindows.findFirst({
+      where: and(
+        eq(maintenanceWindows.deviceId, deviceId),
+        eq(maintenanceWindows.orgId, session.orgId),
+        lte(maintenanceWindows.startsAt, now),
+        gte(maintenanceWindows.endsAt, now),
+        isNull(maintenanceWindows.endedEarlyAt),
+      ),
+    }) : Promise.resolve(undefined),
   ]);
 
   if (!device) notFound();
@@ -1283,6 +1296,8 @@ export default async function EquipoPage({
               currentType={device.deviceType}
               currentServices={device.criticalServices ?? []}
               clientsWithSites={clientsWithSites}
+              maintenanceEndsAt={activeMaintRow?.endsAt?.toISOString() ?? null}
+              maintenanceId={activeMaintRow?.id ?? null}
             />
           </div>
         )}

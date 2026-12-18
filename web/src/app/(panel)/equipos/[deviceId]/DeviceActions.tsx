@@ -4,7 +4,7 @@ import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ClientSimple } from '@/lib/dashboard';
 
-type ModalName = 'type' | 'move' | 'services' | 'revoke' | null;
+type ModalName = 'type' | 'move' | 'services' | 'revoke' | 'maintenance' | null;
 
 const TYPE_OPTIONS = [
   { value: 'server',  label: 'Servidor' },
@@ -59,36 +59,55 @@ const errorStyle: React.CSSProperties = {
 
 // ─── Componente principal ────────────────────────────────────────────────────
 
+const MAINT_AMBER = '#F5B942';
+
 export function DeviceActions({
   deviceId,
   currentType,
   currentServices,
   clientsWithSites,
+  maintenanceEndsAt,
+  maintenanceId,
 }: {
-  deviceId:        string;
-  currentType:     string | null;
-  currentServices: string[];
-  clientsWithSites: ClientSimple[];
+  deviceId:          string;
+  currentType:       string | null;
+  currentServices:   string[];
+  clientsWithSites:  ClientSimple[];
+  maintenanceEndsAt: string | null;
+  maintenanceId:     string | null;
 }) {
   const router  = useRouter();
   const [modal, setModal] = useState<ModalName>(null);
   const closeModal = () => setModal(null);
 
+  const inMaintenance = !!maintenanceEndsAt;
+  const maintLabel = inMaintenance
+    ? `Mantenimiento hasta ${new Date(maintenanceEndsAt!).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+    : 'Modo mantenimiento';
+
+  const btnMaint: React.CSSProperties = {
+    ...btnBase,
+    borderColor: inMaintenance ? MAINT_AMBER : '#1E293B',
+    color:       inMaintenance ? MAINT_AMBER : '#E2E8F0',
+  };
+
   return (
     <>
       {/* Barra de botones */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-        <button style={btnBase} onClick={() => setModal('type')}>Cambiar tipo</button>
-        <button style={btnBase} onClick={() => setModal('move')}>Mover equipo</button>
-        <button style={btnBase} onClick={() => setModal('services')}>Servicios críticos</button>
+        <button style={btnBase}   onClick={() => setModal('type')}>Cambiar tipo</button>
+        <button style={btnBase}   onClick={() => setModal('move')}>Mover equipo</button>
+        <button style={btnBase}   onClick={() => setModal('services')}>Servicios críticos</button>
+        <button style={btnMaint}  onClick={() => setModal('maintenance')}>{maintLabel}</button>
         <button style={btnDanger} onClick={() => setModal('revoke')}>Revocar credencial</button>
       </div>
 
       {/* Modales */}
-      {modal === 'type'     && <TypeModal     deviceId={deviceId} currentType={currentType}         onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
-      {modal === 'move'     && <MoveModal     deviceId={deviceId} clientsWithSites={clientsWithSites} onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
-      {modal === 'services' && <ServicesModal deviceId={deviceId} currentServices={currentServices}  onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
-      {modal === 'revoke'   && <RevokeModal   deviceId={deviceId}                                    onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
+      {modal === 'type'        && <TypeModal        deviceId={deviceId} currentType={currentType}         onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
+      {modal === 'move'        && <MoveModal        deviceId={deviceId} clientsWithSites={clientsWithSites} onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
+      {modal === 'services'    && <ServicesModal    deviceId={deviceId} currentServices={currentServices}  onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
+      {modal === 'revoke'      && <RevokeModal      deviceId={deviceId}                                    onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
+      {modal === 'maintenance' && <MaintenanceModal deviceId={deviceId} endsAt={maintenanceEndsAt} maintId={maintenanceId} onClose={closeModal} onDone={() => { closeModal(); router.refresh(); }} />}
     </>
   );
 }
@@ -295,6 +314,118 @@ function RevokeModal({ deviceId, onClose, onDone }: {
             {loading ? 'Revocando…' : 'Revocar'}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Modal: Modo mantenimiento ───────────────────────────────────────────────
+
+const DURATION_OPTIONS = [
+  { value: 1,   label: '1 hora' },
+  { value: 4,   label: '4 horas' },
+  { value: 8,   label: '8 horas' },
+  { value: 24,  label: '24 horas' },
+  { value: 72,  label: '3 días' },
+];
+
+const btnAmber: React.CSSProperties = {
+  ...btnBase, background: '#2A1A00', borderColor: '#F5B942', color: '#F5B942',
+};
+
+function MaintenanceModal({ deviceId, endsAt, maintId, onClose, onDone }: {
+  deviceId: string; endsAt: string | null; maintId: string | null;
+  onClose: () => void; onDone: () => void;
+}) {
+  const inMaintenance = !!endsAt;
+  const [duration, setDuration] = useState(4);
+  const [reason, setReason]     = useState('');
+  const [loading, setLoading]   = useState(false);
+  const [error, setError]       = useState('');
+
+  const endsAtFmt = endsAt
+    ? new Date(endsAt).toLocaleString('es-ES', {
+        timeZone: 'Europe/Madrid',
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit',
+      })
+    : null;
+
+  async function activate() {
+    setLoading(true); setError('');
+    try {
+      const res = await fetch(`/api/equipos/${deviceId}/maintenance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ durationHours: duration, reason: reason.trim() || undefined }),
+      });
+      if (!res.ok) { const b = await res.json() as { error?: string }; setError(b.error ?? 'Error'); }
+      else onDone();
+    } catch { setError('Error de red'); }
+    finally { setLoading(false); }
+  }
+
+  async function endEarly() {
+    setLoading(true); setError('');
+    try {
+      const res = await fetch(`/api/equipos/${deviceId}/maintenance`, { method: 'DELETE' });
+      if (!res.ok) { const b = await res.json() as { error?: string }; setError(b.error ?? 'Error'); }
+      else onDone();
+    } catch { setError('Error de red'); }
+    finally { setLoading(false); }
+  }
+
+  return (
+    <div style={overlayStyle} onClick={onClose}>
+      <div style={modalBox} onClick={e => e.stopPropagation()}>
+        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600 }}>Modo mantenimiento</h2>
+
+        {inMaintenance ? (
+          <>
+            <p style={{ margin: 0, fontSize: '14px', color: '#94A3B8', lineHeight: '1.6' }}>
+              Este equipo está en mantenimiento hasta el{' '}
+              <strong style={{ color: '#F5B942' }}>{endsAtFmt}</strong>.
+              Las alertas no generarán notificaciones durante este período.
+            </p>
+            {error && <p style={errorStyle}>{error}</p>}
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button style={btnBase}  onClick={onClose} disabled={loading}>Cerrar</button>
+              <button style={btnAmber} onClick={endEarly} disabled={loading}>
+                {loading ? 'Terminando…' : 'Terminar antes'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: 0, fontSize: '14px', color: '#94A3B8', lineHeight: '1.6' }}>
+              Las alertas no generarán notificaciones mientras el equipo esté en mantenimiento.
+            </p>
+            <div>
+              <label style={labelStyle}>Duración</label>
+              <select value={duration} onChange={e => setDuration(Number(e.target.value))} style={inputStyle}>
+                {DURATION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Motivo (opcional)</label>
+              <input
+                type="text"
+                value={reason}
+                onChange={e => setReason(e.target.value)}
+                placeholder="Actualización de firmware, cambio de disco…"
+                maxLength={200}
+                style={inputStyle}
+              />
+            </div>
+            {error && <p style={errorStyle}>{error}</p>}
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button style={btnBase}  onClick={onClose}   disabled={loading}>Cancelar</button>
+              <button style={btnAmber} onClick={activate}  disabled={loading}>
+                {loading ? 'Activando…' : 'Activar mantenimiento'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

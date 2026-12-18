@@ -57,7 +57,9 @@
     "test:outbox": "dotenv -e .env.local -- tsx --test test/alert-outbox.test.ts",
     "test:digest": "dotenv -e .env.local -- tsx --test test/alert-digest.test.ts",
     "test:alertas": "dotenv -e .env.local -- tsx --test test/alert-engine.test.ts test/alert-outbox.test.ts test/alert-digest.test.ts",
-    "test:alert-text": "tsx --test test/alert-text.test.ts"
+    "test:alert-text": "tsx --test test/alert-text.test.ts",
+    "test:alert-settings": "dotenv -e .env.local -- tsx --test test/alert-settings.test.ts",
+    "test:maintenance": "dotenv -e .env.local -- tsx --test test/maintenance.test.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
