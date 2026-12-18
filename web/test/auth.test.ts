@@ -792,3 +792,171 @@ describe('Sesión completa sin org asignada (orgId = null)', { skip }, () => {
     await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash));
   });
 });
+
+// ---------------------------------------------------------------------------
+// 11. Dispositivo de confianza – flujo completo (Set-Cookie + segundo login)
+// ---------------------------------------------------------------------------
+describe('Dispositivo de confianza – flujo completo', { skip }, () => {
+  // Extrae todos los valores de Set-Cookie del header (Node 18+ getSetCookie, fallback manual)
+  function getSetCookies(res: Response): string[] {
+    const h = res.headers as unknown as { getSetCookie?: () => string[] };
+    if (typeof h.getSetCookie === 'function') return h.getSetCookie();
+    // fallback: get() devuelve los valores concatenados con ", "
+    return (res.headers.get('set-cookie') ?? '').split(/,\s*(?=[a-zA-Z_]+=)/);
+  }
+
+  function findCookieValue(setCookies: string[], name: string): string | null {
+    for (const hdr of setCookies) {
+      const parts = hdr.split(';');
+      const pair  = parts[0].trim();
+      if (pair.startsWith(`${name}=`)) return pair.slice(name.length + 1);
+    }
+    return null;
+  }
+
+  function findCookieExpires(setCookies: string[], name: string): Date | null {
+    for (const hdr of setCookies) {
+      const parts = hdr.split(';');
+      const pair  = parts[0].trim();
+      if (!pair.startsWith(`${name}=`)) continue;
+      const exp = parts.find(p => p.trim().toLowerCase().startsWith('expires='));
+      return exp ? new Date(exp.trim().slice('expires='.length)) : null;
+    }
+    return null;
+  }
+
+  test('2fa/verify con rememberDevice=true → Set-Cookie trusted_device ~30 días', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    assert.ok(user?.totpSecretEncrypted, 'usuario tiene TOTP');
+    await db.update(schema.users)
+      .set({ emailCodeAttempts: 0, totpLastStep: null })
+      .where(eq(schema.users.id, user.id));
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, user.id));
+    await db.delete(schema.trustedDevices).where(eq(schema.trustedDevices.userId, user.id));
+
+    const resLogin = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD });
+    assert.equal(resLogin.status, 200);
+    const sessionRaw = parseCookie(resLogin, 'session_token')!;
+
+    const { decryptTotpSecret } = await import('../src/lib/auth/totp.js');
+    const fresh  = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    const base32 = decryptTotpSecret(fresh!.totpSecretEncrypted!);
+    const totp   = new TOTP({ issuer: 'Guaitiq', label: '', algorithm: 'SHA1', digits: 6, period: 30, secret: Secret.fromBase32(base32) });
+
+    const before   = Date.now();
+    const resVerify = await post('/api/auth/2fa/verify', { code: totp.generate(), rememberDevice: true }, `session_token=${sessionRaw}`);
+    assert.equal(resVerify.status, 200, '2fa/verify OK con rememberDevice');
+
+    const setCookies = getSetCookies(resVerify);
+    const devToken   = findCookieValue(setCookies, 'trusted_device');
+    assert.ok(devToken, `Set-Cookie debe incluir trusted_device (headers encontrados: ${JSON.stringify(setCookies)})`);
+
+    const devExpiry = findCookieExpires(setCookies, 'trusted_device');
+    if (devExpiry) {
+      const ms = devExpiry.getTime() - before;
+      assert.ok(ms > 29 * 24 * 60 * 60 * 1000, `trusted_device debe caducar en ~30 días (fue: ${Math.round(ms / 86400000)} días)`);
+    }
+
+    // Verificar que hay fila en BD
+    const devRow = await db.query.trustedDevices.findFirst({ where: eq(schema.trustedDevices.userId, user.id) });
+    assert.ok(devRow, 'fila en trusted_devices creada en BD');
+  });
+
+  test('segundo login con trusted_device cookie salta el 2FA (single-org)', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    assert.ok(user?.totpSecretEncrypted);
+    await db.update(schema.users)
+      .set({ emailCodeAttempts: 0, totpLastStep: null })
+      .where(eq(schema.users.id, user.id));
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, user.id));
+    await db.delete(schema.trustedDevices).where(eq(schema.trustedDevices.userId, user.id));
+
+    // Paso 1: login + 2FA con rememberDevice
+    const resLogin1 = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD });
+    assert.equal(resLogin1.status, 200);
+    const sessionRaw1 = parseCookie(resLogin1, 'session_token')!;
+
+    const { decryptTotpSecret } = await import('../src/lib/auth/totp.js');
+    const fresh  = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    const base32 = decryptTotpSecret(fresh!.totpSecretEncrypted!);
+    const totp   = new TOTP({ issuer: 'Guaitiq', label: '', algorithm: 'SHA1', digits: 6, period: 30, secret: Secret.fromBase32(base32) });
+
+    const resVerify = await post('/api/auth/2fa/verify', { code: totp.generate(), rememberDevice: true }, `session_token=${sessionRaw1}`);
+    assert.equal(resVerify.status, 200, '2fa/verify OK');
+
+    const devToken = findCookieValue(getSetCookies(resVerify), 'trusted_device');
+    assert.ok(devToken, 'Set-Cookie trusted_device presente tras 2FA');
+
+    // Paso 2: logout
+    const sessionFull = parseCookie(resVerify, 'session_token') ?? sessionRaw1;
+    await post('/api/auth/logout', {}, `session_token=${sessionFull}`);
+
+    // Paso 3: segundo login enviando trusted_device cookie
+    const resLogin2 = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD }, `trusted_device=${devToken}`);
+    assert.equal(resLogin2.status, 200, 'segundo login OK');
+    const body2 = await resLogin2.json() as { next: string };
+    assert.equal(body2.next, '/', 'next = "/" → 2FA saltado (single-org trusted device)');
+
+    // No debe haber ido por el camino parcial
+    const sessionRaw2 = parseCookie(resLogin2, 'session_token');
+    assert.ok(sessionRaw2, 'cookie de sesión recibida');
+    const tokenHash2 = createHash('sha256').update(sessionRaw2!).digest('hex');
+    const session2   = await db.query.sessions.findFirst({ where: eq(schema.sessions.tokenHash, tokenHash2) });
+    assert.ok(session2?.mfaVerifiedAt, 'sesión es completa (mfaVerifiedAt fijado) → no pasó por 2FA');
+  });
+
+  test('segundo login con trusted_device cookie salta el 2FA (multi-org)', async () => {
+    const user = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    assert.ok(user?.totpSecretEncrypted);
+    await db.update(schema.users)
+      .set({ emailCodeAttempts: 0, totpLastStep: null })
+      .where(eq(schema.users.id, user.id));
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, user.id));
+    await db.delete(schema.trustedDevices).where(eq(schema.trustedDevices.userId, user.id));
+
+    // Añadir segunda org para simular multi-org
+    const existing2 = await db.select({ orgId: schema.userOrganizations.orgId })
+      .from(schema.userOrganizations)
+      .where(and(eq(schema.userOrganizations.userId, user.id), eq(schema.userOrganizations.orgId, orgId2)));
+    if (existing2.length === 0) {
+      await db.insert(schema.userOrganizations).values({ userId: user.id, orgId: orgId2, role: 'technician' });
+    }
+
+    // Paso 1: login + 2FA con rememberDevice
+    const resLogin1 = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD });
+    assert.equal(resLogin1.status, 200);
+    const sessionRaw1 = parseCookie(resLogin1, 'session_token')!;
+
+    const { decryptTotpSecret } = await import('../src/lib/auth/totp.js');
+    const fresh  = await db.query.users.findFirst({ where: eq(schema.users.email, TEST_EMAIL_TOTP) });
+    const base32 = decryptTotpSecret(fresh!.totpSecretEncrypted!);
+    const totp   = new TOTP({ issuer: 'Guaitiq', label: '', algorithm: 'SHA1', digits: 6, period: 30, secret: Secret.fromBase32(base32) });
+
+    const resVerify = await post('/api/auth/2fa/verify', { code: totp.generate(), rememberDevice: true }, `session_token=${sessionRaw1}`);
+    assert.equal(resVerify.status, 200, '2fa/verify OK');
+
+    const devToken = findCookieValue(getSetCookies(resVerify), 'trusted_device');
+    assert.ok(devToken, 'Set-Cookie trusted_device presente tras 2FA multi-org');
+
+    // Paso 2: logout
+    const sessionFull = parseCookie(resVerify, 'session_token') ?? sessionRaw1;
+    await post('/api/auth/logout', {}, `session_token=${sessionFull}`);
+
+    // Paso 3: segundo login con trusted_device cookie
+    const resLogin2 = await post('/api/auth/login', { email: TEST_EMAIL_TOTP, password: TEST_PASSWORD }, `trusted_device=${devToken}`);
+    assert.equal(resLogin2.status, 200, 'segundo login OK multi-org');
+    const body2 = await resLogin2.json() as { next: string };
+    assert.equal(body2.next, '/login/organizacion', 'next = "/login/organizacion" → 2FA saltado, multi-org elige org');
+
+    const session2Raw = parseCookie(resLogin2, 'session_token');
+    assert.ok(session2Raw, 'cookie de sesión recibida');
+    const tokenHash2 = createHash('sha256').update(session2Raw!).digest('hex');
+    const session2   = await db.query.sessions.findFirst({ where: eq(schema.sessions.tokenHash, tokenHash2) });
+    assert.ok(session2?.mfaVerifiedAt, 'sesión es completa (mfaVerifiedAt fijado)');
+
+    // Limpiar segunda org
+    await db.delete(schema.userOrganizations).where(
+      and(eq(schema.userOrganizations.userId, user.id), eq(schema.userOrganizations.orgId, orgId2)),
+    );
+  });
+});

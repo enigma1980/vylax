@@ -17,6 +17,7 @@ export function SetupForm({ isAdmin }: { isAdmin: boolean }) {
   const [method,   setMethod]   = useState<'totp' | 'email'>('totp');
   const [error,    setError]    = useState('');
   const [loading,  setLoading]  = useState(false);
+  const [remember, setRemember] = useState(false);
   const [copied,   setCopied]   = useState(false);
   const [nextUrl,  setNextUrl]  = useState('/');
   const router = useRouter();
@@ -56,7 +57,7 @@ export function SetupForm({ isAdmin }: { isAdmin: boolean }) {
       const res  = await fetch('/api/auth/2fa/totp/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, rememberDevice: remember }),
       });
       const data = await res.json() as VerifyData & { error?: string };
       if (!res.ok) { setError(data.error ?? 'Código incorrecto.'); return; }
@@ -208,6 +209,14 @@ export function SetupForm({ isAdmin }: { isAdmin: boolean }) {
                   autoComplete="one-time-code" autoFocus required
                   style={{ textAlign: 'center', letterSpacing: '0.5em', fontSize: '1.3rem', fontWeight: 600 }}
                 />
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={e => setRemember(e.target.checked)}
+                />
+                <span>Recordar este dispositivo 30 días</span>
               </label>
               <button type="submit" className="btn btn-indigo" disabled={loading || code.length < 6}>
                 {loading ? 'Verificando…' : 'Activar verificación en dos pasos'}
