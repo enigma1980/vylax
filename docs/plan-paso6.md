@@ -2,6 +2,15 @@
 
 ---
 
+## Tests pendientes preexistentes (no introducidos en paso 6)
+
+Ambos fallaban desde antes del commit `1ed7b99` (verificado con git worktree). No tocar hasta el paso dedicado al agente.
+
+- **`agent-report.json pasa la validación del contrato v1.1`**: el fixture `test/fixtures/agent-report.json` envía `temperature_c` y `wear_pct` como `number`, pero el validador Zod los espera como objeto `{ value, unit }`. El fixture no se actualizó cuando el schema cambió de escalar a objeto.
+- **`daily: physical_disks con campos opcionales (temperature_c, wear_pct)`**: misma causa raíz; subcaso del mismo fixture.
+
+---
+
 ## Ajustes finales (aprobados)
 
 1. **Primera evaluación sin avalancha**: la primera vez que el motor evalúa una organización (o tras activar el paso 6), abre las alertas existentes SIN encolar correos ni webhooks; aparecerán en el próximo resumen diario. `org_alert_config.alerts_initialized_at` guarda cuándo ocurrió. Los equipos dados de alta después notifican con normalidad.
