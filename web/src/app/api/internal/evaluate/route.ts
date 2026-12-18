@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { evaluateAllOrgs } from '@/lib/alert-engine';
+import { processOutbox } from '@/lib/alert-outbox';
 
 // Protegido con INTERNAL_SECRET: solo debe ser alcanzable desde localhost (nginx deniega /api/internal/ desde fuera).
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -19,17 +20,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  const now = new Date();
+  const now     = new Date();
   const results = await evaluateAllOrgs(db, now);
+  const outbox  = await processOutbox(db, now);
 
   const summary = {
-    at:         now.toISOString(),
-    orgs:       results.length,
+    at:          now.toISOString(),
+    orgs:        results.length,
     lockSkipped: results.filter(r => r.lockSkipped).length,
-    opened:     results.reduce((s, r) => s + r.opened, 0),
-    escalated:  results.reduce((s, r) => s + r.escalated, 0),
-    resolved:   results.reduce((s, r) => s + r.resolved, 0),
-    details:    results,
+    opened:      results.reduce((s, r) => s + r.opened, 0),
+    escalated:   results.reduce((s, r) => s + r.escalated, 0),
+    resolved:    results.reduce((s, r) => s + r.resolved, 0),
+    outbox,
+    details:     results,
   };
 
   return NextResponse.json(summary);

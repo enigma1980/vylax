@@ -83,11 +83,12 @@ function keepVolumeAlertOpen(
 // ---------------------------------------------------------------------------
 
 async function enqueueNotification(
-  db:       DB,
-  alertId:  string | null,
-  orgId:    string,
-  kind:     'opened' | 'escalated' | 'resolved',
-  payload:  Record<string, unknown>,
+  db:         DB,
+  alertId:    string | null,
+  orgId:      string,
+  kind:       'opened' | 'escalated' | 'resolved',
+  payload:    Record<string, unknown>,
+  webhookUrl: string | null | undefined = undefined,
 ): Promise<void> {
   await db.insert(alertNotifications).values({
     alertId,
@@ -99,6 +100,18 @@ async function enqueueNotification(
     nextAttemptAt: new Date(),
     payload,
   });
+  if (webhookUrl) {
+    await db.insert(alertNotifications).values({
+      alertId,
+      orgId,
+      kind,
+      channel:       'webhook',
+      status:        'pending',
+      attempts:      0,
+      nextAttemptAt: new Date(),
+      payload,
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -127,8 +140,9 @@ async function processDeviceAlerts(opts: {
   isFirstEval:  boolean;
   volumes:      Array<{ mount?: string; free_bytes?: number; total_bytes?: number }>;
   now:          Date;
+  webhookUrl:   string | null | undefined;
 }): Promise<{ opened: number; escalated: number; downgraded: number; resolved: number }> {
-  const { db, deviceId, orgId, hostname, clientName, conditions, activeAlerts, isFirstEval, volumes, now } = opts;
+  const { db, deviceId, orgId, hostname, clientName, conditions, activeAlerts, isFirstEval, volumes, now, webhookUrl } = opts;
 
   const condMap  = new Map(conditions.map(c => [`${c.type}:${c.subject}`, c]));
   const alertMap = new Map(activeAlerts.map(a => [`${a.type}:${a.subject}`, a]));
@@ -147,6 +161,13 @@ async function processDeviceAlerts(opts: {
         ? volumeCloseThreshold(cond.severity)
         : null;
 
+      const alertMeta = {
+        detail: cond.detail,
+        ...(cond.meta ?? {}),
+        ...(cond.since != null ? { condition_since: cond.since } : {}),
+        ...(closeThreshold != null ? { close_threshold: closeThreshold } : {}),
+      };
+
       const [inserted] = await db.insert(alertsTable).values({
         orgId,
         deviceId,
@@ -155,7 +176,7 @@ async function processDeviceAlerts(opts: {
         severity: cond.severity,
         status:   'open',
         openedAt: now,
-        metadata: { detail: cond.detail, ...(closeThreshold != null ? { close_threshold: closeThreshold } : {}) },
+        metadata: alertMeta,
       }).returning({ id: alertsTable.id });
 
       if (!isFirstEval && cond.severity === 'critico') {
@@ -163,18 +184,31 @@ async function processDeviceAlerts(opts: {
           ...basePayload,
           alertId:  inserted.id,
           type:     cond.type,
+          subject:  cond.subject,
           severity: cond.severity,
           detail:   cond.detail,
+          ...(cond.meta ?? {}),
           openedAt: now.toISOString(),
           url:      `${appUrl()}/alertas/${inserted.id}`,
-        });
+        }, webhookUrl);
       }
       opened++;
       continue;
     }
 
-    // Alerta existente: comprobar cambio de gravedad
-    if (cond.severity === existing.severity) continue;
+    // Alerta existente: refrescar metadata con valores actuales (sin notificar)
+    if (cond.severity === existing.severity) {
+      const existingMeta = (existing.metadata as Record<string, unknown> | null) ?? {};
+      await db.update(alertsTable)
+        .set({ metadata: {
+          ...existingMeta,
+          detail: cond.detail,
+          ...(cond.meta ?? {}),
+          ...(cond.since != null ? { condition_since: cond.since } : {}),
+        }})
+        .where(eq(alertsTable.id, existing.id));
+      continue;
+    }
 
     const isEscalation = cond.severity === 'critico' && existing.severity === 'aviso';
     const newStatus    = isEscalation && existing.status === 'annotated' ? 'open' : existing.status;
@@ -195,11 +229,13 @@ async function processDeviceAlerts(opts: {
         ...basePayload,
         alertId:  existing.id,
         type:     cond.type,
+        subject:  cond.subject,
         severity: cond.severity,
         detail:   cond.detail,
+        ...(cond.meta ?? {}),
         openedAt: existing.openedAt.toISOString(),
         url:      `${appUrl()}/alertas/${existing.id}`,
-      });
+      }, webhookUrl);
       escalated++;
     } else {
       downgraded++;
@@ -219,14 +255,28 @@ async function processDeviceAlerts(opts: {
 
     // Solo notificar si era crítica (las de aviso solo salen en el digest)
     if (alert.severity === 'critico' && !isFirstEval) {
+      const storedMeta  = (alert.metadata as Record<string, unknown> | null) ?? {};
+      // Para volúmenes: incluir estado actual en el payload de resolución
+      const resolvedVolMeta: Record<string, unknown> = {};
+      if (alert.type === 'volume') {
+        const vol = volumes.find(v => v.mount === alert.subject);
+        if (vol?.total_bytes) {
+          resolvedVolMeta.resolved_free_pct = Math.round((vol.free_bytes ?? 0) / vol.total_bytes * 100);
+          resolvedVolMeta.resolved_free_gb  = (vol.free_bytes ?? 0) / (1024 ** 3);
+        }
+      }
       await enqueueNotification(db, alert.id, orgId, 'resolved', {
         ...basePayload,
-        alertId:  alert.id,
-        type:     alert.type,
-        severity: alert.severity,
-        openedAt: alert.openedAt instanceof Date ? alert.openedAt.toISOString() : String(alert.openedAt),
-        url:      `${appUrl()}/alertas/${alert.id}`,
-      });
+        alertId:    alert.id,
+        type:       alert.type,
+        subject:    alert.subject,
+        severity:   alert.severity,
+        ...storedMeta,
+        ...resolvedVolMeta,
+        openedAt:   alert.openedAt instanceof Date ? alert.openedAt.toISOString() : String(alert.openedAt),
+        resolvedAt: now.toISOString(),
+        url:        `${appUrl()}/alertas/${alert.id}`,
+      }, webhookUrl);
     }
     resolved++;
   }
@@ -375,6 +425,12 @@ export async function evaluateOrgAlerts(
         && metrics.every(m => m.cpu_avg_pct != null && m.cpu_avg_pct > 90);
       const ramSustained = metrics.length >= 3
         && metrics.every(m => m.memory_used_avg_pct != null && m.memory_used_avg_pct > 90);
+      const cpuAvgPct = cpuSustained && metrics.length > 0
+        ? metrics.reduce((s, m) => s + (m.cpu_avg_pct ?? 0), 0) / metrics.length
+        : null;
+      const ramAvgPct = ramSustained && metrics.length > 0
+        ? metrics.reduce((s, m) => s + (m.memory_used_avg_pct ?? 0), 0) / metrics.length
+        : null;
 
       const effType     = effectiveDeviceType(device);
       const lastEventTy = eventMap.get(device.id) ?? null;
@@ -410,7 +466,7 @@ export async function evaluateOrgAlerts(
         alertDevice.services = { critical: stoppedCrit.map(name => ({ name, state: 'stopped' })) };
       }
 
-      const conditions = computeAlertConditions(alertDevice, now, { cpuSustained, ramSustained });
+      const conditions = computeAlertConditions(alertDevice, now, { cpuSustained, ramSustained, cpuAvgPct, ramAvgPct });
       const deviceAlerts = activeAlerts.filter(a => a.deviceId === device.id);
       const volumes = Array.isArray(state?.volumes)
         ? (state.volumes as Array<{ mount?: string; free_bytes?: number; total_bytes?: number }>)
@@ -425,6 +481,7 @@ export async function evaluateOrgAlerts(
         isFirstEval,
         volumes,
         now,
+        webhookUrl:   config?.webhookUrl ?? null,
       });
 
       totalOpened    += r.opened;

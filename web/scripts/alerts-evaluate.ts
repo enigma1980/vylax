@@ -8,6 +8,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../src/db/schema';
 import { evaluateAllOrgs } from '../src/lib/alert-engine';
+import { processOutbox } from '../src/lib/alert-outbox';
 
 async function main() {
   const sql = postgres(process.env.DATABASE_URL!, { max: 2 });
@@ -34,6 +35,10 @@ async function main() {
   const totResolved = results.reduce((s, r) => s + r.resolved,  0);
   const totLock     = results.filter(r => r.lockSkipped).length;
   console.log(`\nResumen: ${results.length} orgs · ${totOpened} abiertas · ${totResolved} resueltas · ${totLock} bloqueadas\n`);
+
+  console.log('=== alerts:outbox ===');
+  const outbox = await processOutbox(db, now);
+  console.log(`  procesadas=${outbox.processed}  enviadas=${outbox.sent}  fallidas=${outbox.failed}\n`);
 
   await sql.end();
 }

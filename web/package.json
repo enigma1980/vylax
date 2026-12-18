@@ -27,6 +27,7 @@
     "diag:disk-serials": "dotenv -e .env.local -- tsx scripts/diag-disk-serials.ts",
     "db:migrate-direct": "dotenv -e .env.local -- tsx scripts/db-migrate.ts",
     "alerts:evaluate": "dotenv -e .env.local -- tsx scripts/alerts-evaluate.ts",
+    "alerts:digest": "dotenv -e .env.local -- tsx scripts/alerts-digest.ts",
     "test:dashboard": "dotenv -e .env.local -- tsx --test test/device-status.test.ts test/dashboard-isolation.test.ts test/dashboard-overview.test.ts",
     "test:checks": "tsx --test test/device-checks.test.ts test/device-health-summary.test.ts",
     "test:enroll": "dotenv -e .env.local -- tsx --test test/enroll-ip-revoke.test.ts",
@@ -51,7 +52,12 @@
     "test:battery-verdict": "tsx --test test/battery-verdict.test.ts",
     "test:attention": "tsx --test test/attention-items.test.ts",
     "test:battery-reports": "dotenv -e .env.local -- tsx --test test/battery-reports.test.ts",
-    "diag:jsonb-types": "dotenv -e .env.local -- tsx scripts/diag-jsonb-types.ts"
+    "diag:jsonb-types": "dotenv -e .env.local -- tsx scripts/diag-jsonb-types.ts",
+    "test:webhook": "tsx --test test/alert-webhook.test.ts",
+    "test:outbox": "dotenv -e .env.local -- tsx --test test/alert-outbox.test.ts",
+    "test:digest": "dotenv -e .env.local -- tsx --test test/alert-digest.test.ts",
+    "test:alertas": "dotenv -e .env.local -- tsx --test test/alert-engine.test.ts test/alert-outbox.test.ts test/alert-digest.test.ts",
+    "test:alert-text": "tsx --test test/alert-text.test.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

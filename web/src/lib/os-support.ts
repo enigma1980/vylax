@@ -55,6 +55,19 @@ function majorBuild(buildNumber: string): string {
   return buildNumber.split('.')[0];
 }
 
+const BUILD_VERSION: Record<string, string> = {
+  '19041': '2004',   '19042': '20H2', '19043': '21H1', '19044': '21H2', '19045': '22H2',
+  '22000': '21H2',   '22621': '22H2', '22631': '23H2', '26100': '24H2',
+  '26200': '25H2',   '26300': '26H2',
+  '14393': 'Server 2016', '17763': 'Server 2019',
+  '20348': 'Server 2022', '26080': 'Server 2025',
+};
+
+/** Devuelve el nombre de versión (p.ej. "22H2") para un número de build, o null si no se conoce. */
+export function getOsVersionName(buildNumber: string): string | null {
+  return BUILD_VERSION[majorBuild(buildNumber)] ?? null;
+}
+
 /** Detecta edición Enterprise/Education o Server a partir del nombre del SO. */
 function isEnterpriseEdition(osName: string | null | undefined): boolean {
   if (!osName) return false;

@@ -405,3 +405,53 @@ test('resolveDeviceAlerts: cierra alertas del equipo con motivo', async () => {
     assert.equal(notifsAfter, notifsBefore, 'resolveDeviceAlerts no debe encolar notificaciones nuevas');
   }
 });
+
+// ---------------------------------------------------------------------------
+// Prueba 9: Refresco de metadata sin nueva alerta ni correo
+// ---------------------------------------------------------------------------
+
+test('metadata: volumen al 12 % → 8 % actualiza metadata sin abrir nueva alerta ni correo', async () => {
+  await resetAlerts();
+  await db.insert(orgAlertConfig).values({ orgId: testOrgId, alertsInitializedAt: new Date() });
+
+  const GB = 1024 ** 3;
+  const TOTAL = 100 * GB;
+
+  // Primera evaluación: volumen al 12 % libre → aviso
+  await setDeviceState({ volumes: [{ mount: 'C:', free_bytes: Math.round(12 * GB), total_bytes: TOTAL }] });
+  const r1 = await evaluateOrgAlerts(testOrgId, db);
+  assert.equal(r1.opened, 1, 'debe abrir 1 alerta de volumen');
+
+  const [alertBefore] = await db.select().from(alertsTable)
+    .where(and(eq(alertsTable.deviceId, testDeviceId), ne(alertsTable.status, 'resolved')));
+  assert.ok(alertBefore, 'debe existir la alerta');
+  assert.equal(alertBefore.type, 'volume');
+  assert.equal(alertBefore.severity, 'aviso');
+  assert.equal((alertBefore.metadata as Record<string, unknown>).free_pct, 12,
+    'free_pct inicial debe ser 12');
+
+  const alertIds1 = await getDeviceAlertIds();
+  const notifsBefore = alertIds1.length > 0
+    ? (await db.select().from(alertNotifications).where(inArray(alertNotifications.alertId, alertIds1))).length
+    : 0;
+  assert.equal(notifsBefore, 0, 'aviso no debe generar correo al abrirse');
+
+  // Segunda evaluación: volumen al 8 % libre → sigue siendo aviso, se actualiza metadata
+  await setDeviceState({ volumes: [{ mount: 'C:', free_bytes: Math.round(8 * GB), total_bytes: TOTAL }] });
+  const r2 = await evaluateOrgAlerts(testOrgId, db, new Date(Date.now() + 60_000));
+  assert.equal(r2.opened, 0, 'no debe abrir nueva alerta');
+
+  const activeAlerts = await db.select().from(alertsTable)
+    .where(and(eq(alertsTable.deviceId, testDeviceId), ne(alertsTable.status, 'resolved')));
+  assert.equal(activeAlerts.length, 1, 'debe seguir siendo exactamente 1 alerta');
+  assert.equal(activeAlerts[0].id, alertBefore.id, 'misma alerta (mismo id)');
+  assert.equal(activeAlerts[0].severity, 'aviso', 'gravedad sigue siendo aviso');
+  assert.equal((activeAlerts[0].metadata as Record<string, unknown>).free_pct, 8,
+    'free_pct debe haberse actualizado a 8');
+
+  const alertIds2 = await getDeviceAlertIds();
+  const notifsAfter = alertIds2.length > 0
+    ? (await db.select().from(alertNotifications).where(inArray(alertNotifications.alertId, alertIds2))).length
+    : 0;
+  assert.equal(notifsAfter, 0, 'no debe haberse encolado ningún correo en ningún momento');
+});
